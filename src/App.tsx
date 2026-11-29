@@ -143,7 +143,13 @@ export default function App() {
         onRefreshNotifications={refreshNotifications}
       >
         {activeNav === 'dashboard' && (
-          <DashboardView user={user} lang={lang} dateFormat={dateFormat} onToast={pushToast} />
+          <DashboardView
+            user={user}
+            lang={lang}
+            dateFormat={dateFormat}
+            onNavigate={setActiveNav}
+            onToast={pushToast}
+          />
         )}
         {activeNav === 'warehouses' && (
           <WarehousesView user={user} lang={lang} dateFormat={dateFormat} onToast={pushToast} />

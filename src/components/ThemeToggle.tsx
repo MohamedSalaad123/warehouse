@@ -24,7 +24,9 @@ export function ThemeToggle({
       onClick={onToggle}
       title={label}
       aria-label={label}
-      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0"
+      className={`inline-flex items-center justify-center gap-1.5 h-[30px] ${
+        showLabel ? 'px-2.5' : 'px-2'
+      } text-xs font-medium text-slate-600 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0`}
     >
       {isDark ? (
         <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />

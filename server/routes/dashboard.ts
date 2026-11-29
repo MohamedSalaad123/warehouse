@@ -49,6 +49,19 @@ router.get('/dashboard', async (req: AuthenticatedRequest, res) => {
     let totalInventoryValue = 0;
     let lowStockProducts = 0;
     let outOfStockProducts = 0;
+    const lowStockAlerts: Array<{
+      productId: string;
+      productName: string;
+      sku: string;
+      unit: string;
+      warehouseId: string;
+      warehouseName: string;
+      warehouseCode: string;
+      availableQuantity: number;
+      minimumStockLevel: number;
+      shortfall: number;
+      stockStatus: 'OUT_OF_STOCK' | 'LOW_STOCK';
+    }> = [];
 
     for (const inv of inventories) {
       const qty = Number(inv.availableQuantity || 0);
@@ -56,11 +69,51 @@ router.get('/dashboard', async (req: AuthenticatedRequest, res) => {
       totalStockQuantity += qty;
       totalInventoryValue += val;
       const prod = productMap.get(String(inv.productId));
+      const wh = warehouseMap.get(String(inv.warehouseId));
       if (prod && prod.status === 'ACTIVE') {
-        if (qty <= 0) outOfStockProducts += 1;
-        else if (qty <= Number(prod.minimumStockLevel || 0)) lowStockProducts += 1;
+        const minLevel = Number(prod.minimumStockLevel || 0);
+        if (qty <= 0) {
+          outOfStockProducts += 1;
+          lowStockAlerts.push({
+            productId: String(prod._id),
+            productName: prod.name,
+            sku: prod.sku,
+            unit: prod.unit,
+            warehouseId: String(inv.warehouseId),
+            warehouseName: wh?.name || 'Unknown',
+            warehouseCode: wh?.code || '',
+            availableQuantity: qty,
+            minimumStockLevel: minLevel,
+            shortfall: Math.max(0, minLevel - qty),
+            stockStatus: 'OUT_OF_STOCK',
+          });
+        } else if (qty <= minLevel) {
+          lowStockProducts += 1;
+          lowStockAlerts.push({
+            productId: String(prod._id),
+            productName: prod.name,
+            sku: prod.sku,
+            unit: prod.unit,
+            warehouseId: String(inv.warehouseId),
+            warehouseName: wh?.name || 'Unknown',
+            warehouseCode: wh?.code || '',
+            availableQuantity: qty,
+            minimumStockLevel: minLevel,
+            shortfall: Math.max(0, minLevel - qty),
+            stockStatus: 'LOW_STOCK',
+          });
+        }
       }
     }
+
+    lowStockAlerts.sort((a, b) => {
+      if (a.stockStatus !== b.stockStatus) {
+        return a.stockStatus === 'OUT_OF_STOCK' ? -1 : 1;
+      }
+      const ratioA = a.availableQuantity / Math.max(1, a.minimumStockLevel);
+      const ratioB = b.availableQuantity / Math.max(1, b.minimumStockLevel);
+      return ratioA - ratioB;
+    });
 
     // Date range bounds
     const startMs = startDateStr ? new Date(startDateStr).getTime() : 0;
@@ -201,6 +254,7 @@ router.get('/dashboard', async (req: AuthenticatedRequest, res) => {
         monthlyMovement,
         warehouseValuation,
       },
+      lowStockAlerts,
       recentTransactions,
     });
   } catch (err: any) {

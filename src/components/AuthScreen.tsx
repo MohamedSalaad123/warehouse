@@ -130,36 +130,42 @@ export function AuthScreen({
 
       {/* Right authentication card */}
       <div className="flex-1 flex flex-col justify-between p-6 sm:p-12 bg-white">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5 lg:hidden">
-            <WarehouseIcon className="w-6 h-6 text-[#1E4E79]" />
-            <span className="font-display font-bold text-slate-900">{companyName || 'Khayre WMS'}</span>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0 lg:hidden">
+            <WarehouseIcon className="w-6 h-6 text-[#1E4E79] shrink-0" />
+            <span className="font-display font-bold text-slate-900 truncate">{companyName || 'Khayre WMS'}</span>
           </div>
-          <div className="ml-auto flex items-center gap-2">
-            <ThemeToggle theme={theme} onToggle={onToggleTheme} lang={lang} showLabel />
-            <Globe className="w-4 h-4 text-slate-500 ml-1" />
-            <button
-              type="button"
-              onClick={() => onChangeLang('so')}
-              className={`px-2.5 py-1 text-xs font-medium rounded border transition-colors ${
-                lang === 'so'
-                  ? 'bg-[#1E4E79] text-white border-[#1E4E79]'
-                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              Soomaali
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeLang('en')}
-              className={`px-2.5 py-1 text-xs font-medium rounded border transition-colors ${
-                lang === 'en'
-                  ? 'bg-[#1E4E79] text-white border-[#1E4E79]'
-                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              English
-            </button>
+          <div className="ml-auto flex items-center gap-2 shrink-0">
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} lang={lang} />
+            <div className="flex items-center border border-slate-200 rounded-md overflow-hidden bg-slate-50">
+              <span className="px-2 text-slate-500 hidden sm:inline-flex items-center">
+                <Globe className="w-3.5 h-3.5" />
+              </span>
+              <button
+                type="button"
+                onClick={() => onChangeLang('so')}
+                aria-label="Soomaali"
+                className={`px-2.5 py-1.5 text-xs font-medium leading-4 whitespace-nowrap transition-colors ${
+                  lang === 'so'
+                    ? 'bg-[#1E4E79] text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                SO
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeLang('en')}
+                aria-label="English"
+                className={`px-2.5 py-1.5 text-xs font-medium leading-4 whitespace-nowrap transition-colors ${
+                  lang === 'en'
+                    ? 'bg-[#1E4E79] text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                EN
+              </button>
+            </div>
           </div>
         </div>
 

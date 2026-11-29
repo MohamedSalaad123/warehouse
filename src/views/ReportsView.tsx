@@ -1,9 +1,29 @@
-import { FileSpreadsheet, Printer } from 'lucide-react';
+import { Download, FileSpreadsheet, Printer } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { t } from '../i18n/translations';
 import { apiRequest, downloadAuthenticatedFile, formatDate } from '../lib/api';
 import type { AuthUser, Category, EmployeeRecord, LanguageCode, Product, Warehouse } from '../types/wms';
 import { EmptyState, PaginationBar, TableSkeleton } from '../components/ui/Common';
+
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  let str = String(value);
+  // Prevent CSV formula injection while keeping negative numbers intact
+  if (/^[=@\t\r]/.test(str) || (/^[+-]/.test(str) && Number.isNaN(Number(str)))) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function formatHeaderLabel(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 const REPORT_TYPES = [
   { id: 'global-inventory', labelSo: 'Warbixinta Kaydka Guud', labelEn: '1. Global Inventory Report' },
@@ -109,6 +129,83 @@ export function ReportsView({
 
   const columns = rows.length > 0 ? Object.keys(rows[0]).filter((k) => !k.startsWith('_') && k !== 'readByUserIds') : [];
 
+  const handleExportCsv = () => {
+    if (rows.length === 0) {
+      onToast('info', t(lang, 'noData'));
+      return;
+    }
+
+    let headers: string[] = [];
+    let csvRows: Array<Array<unknown>> = [];
+
+    if (section === 'ledger') {
+      headers = [
+        t(lang, 'txNumber'),
+        t(lang, 'product'),
+        t(lang, 'warehouse'),
+        'Movement',
+        'Prev Qty',
+        'Qty In',
+        'Qty Out',
+        'New Qty',
+        ...(user.permissions.viewValuation ? ['Unit Price', 'Total Amount'] : []),
+        'User',
+        t(lang, 'date'),
+      ];
+      csvRows = rows.map((r) => [
+        r.transactionNumber,
+        r.productName,
+        r.warehouseName,
+        r.movementType,
+        r.previousQuantity,
+        r.quantityIn,
+        r.quantityOut,
+        r.newQuantity,
+        ...(user.permissions.viewValuation ? [r.unitPrice ?? '', r.totalAmount ?? ''] : []),
+        r.performedByName || '',
+        formatDate(r.transactionDate, dateFormat),
+      ]);
+    } else if (section === 'audit') {
+      headers = [t(lang, 'date'), 'User', t(lang, 'role'), 'Action', 'Details'];
+      csvRows = rows.map((log) => [
+        formatDate(log.createdAt, dateFormat),
+        log.userName,
+        log.userRole,
+        log.action,
+        log.details,
+      ]);
+    } else {
+      headers = columns.map(formatHeaderLabel);
+      csvRows = rows.map((row) => columns.map((col) => row[col]));
+    }
+
+    const csvLines = [
+      headers.map(escapeCsvCell).join(','),
+      ...csvRows.map((line) => line.map(escapeCsvCell).join(',')),
+    ];
+    const csvContent = `\uFEFF${csvLines.join('\r\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const objectUrl = URL.createObjectURL(blob);
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const baseName =
+      section === 'reports' ? reportType : section === 'ledger' ? 'stock-ledger' : 'audit-logs';
+    const fileName = `khayre-${baseName}-${dateStamp}.csv`;
+
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(objectUrl);
+
+    onToast(
+      'success',
+      lang === 'so' ? `Warbixinta CSV waa la soo dejiyay (${fileName})` : `CSV exported (${fileName})`
+    );
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 no-print">
@@ -121,7 +218,18 @@ export function ReportsView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {user.permissions.exportReports && (
+            <button
+              type="button"
+              disabled={loading || rows.length === 0}
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              {t(lang, 'exportCsv')}
+            </button>
+          )}
           {section === 'reports' && user.permissions.exportReports && (
             <button
               type="button"
