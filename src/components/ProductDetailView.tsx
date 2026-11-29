@@ -241,47 +241,56 @@ export function ProductDetailView({
     const endMs = endDate ? new Date(`${endDate}T23:59:59.999Z`).getTime() : Infinity;
     const q = search.trim().toLowerCase();
 
-    return history.filter((tx) => {
-      if (warehouseFilter !== 'ALL' && String(tx.warehouseId) !== warehouseFilter) return false;
-      if (statusFilter !== 'ALL' && tx.status !== statusFilter) return false;
+    return history
+      .filter((tx) => {
+        if (warehouseFilter !== 'ALL' && String(tx.warehouseId) !== warehouseFilter) return false;
+        if (statusFilter !== 'ALL' && tx.status !== statusFilter) return false;
 
-      if (typeFilter === 'IN') {
-        if (!['STOCK_IN', 'OPENING_BALANCE', 'TRANSFER_IN', 'ADJUSTMENT_IN'].includes(tx.movementType)) {
-          return false;
+        if (typeFilter === 'IN') {
+          if (!['STOCK_IN', 'OPENING_BALANCE', 'TRANSFER_IN', 'ADJUSTMENT_IN'].includes(tx.movementType)) {
+            return false;
+          }
+        } else if (typeFilter === 'OUT') {
+          if (!['STOCK_OUT', 'TRANSFER_OUT', 'ADJUSTMENT_OUT', 'DAMAGED_STOCK'].includes(tx.movementType)) {
+            return false;
+          }
+        } else if (typeFilter === 'OTHER') {
+          if (['STOCK_IN', 'STOCK_OUT', 'OPENING_BALANCE'].includes(tx.movementType)) {
+            return false;
+          }
         }
-      } else if (typeFilter === 'OUT') {
-        if (!['STOCK_OUT', 'TRANSFER_OUT', 'ADJUSTMENT_OUT', 'DAMAGED_STOCK'].includes(tx.movementType)) {
-          return false;
+
+        const txMs = new Date(tx.transactionDate || tx.createdAt).getTime();
+        if (!Number.isNaN(txMs) && (txMs < startMs || txMs > endMs)) return false;
+
+        if (q) {
+          const hay = [
+            tx.transactionNumber,
+            tx.warehouseName,
+            tx.supplierName,
+            tx.destinationCustomer,
+            tx.invoiceNumber,
+            tx.referenceNumber,
+            tx.performedByName,
+            tx.notes,
+            tx.reason,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
         }
-      } else if (typeFilter === 'OTHER') {
-        if (['STOCK_IN', 'STOCK_OUT', 'OPENING_BALANCE'].includes(tx.movementType)) {
-          return false;
-        }
-      }
 
-      const txMs = new Date(tx.transactionDate || tx.createdAt).getTime();
-      if (!Number.isNaN(txMs) && (txMs < startMs || txMs > endMs)) return false;
-
-      if (q) {
-        const hay = [
-          tx.transactionNumber,
-          tx.warehouseName,
-          tx.supplierName,
-          tx.destinationCustomer,
-          tx.invoiceNumber,
-          tx.referenceNumber,
-          tx.performedByName,
-          tx.notes,
-          tx.reason,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-
-      return true;
-    });
+        return true;
+      })
+      .sort((a, b) => {
+        const aTime = new Date(a.transactionDate || a.createdAt).getTime();
+        const bTime = new Date(b.transactionDate || b.createdAt).getTime();
+        if (aTime !== bTime) return aTime - bTime;
+        const aCreated = new Date(a.createdAt).getTime();
+        const bCreated = new Date(b.createdAt).getTime();
+        return aCreated - bCreated;
+      });
   }, [history, warehouseFilter, statusFilter, typeFilter, startDate, endDate, search]);
 
   const filteredTotals = useMemo(() => {

@@ -116,7 +116,7 @@ router.get('/:id', async (req: AuthenticatedRequest, res) => {
       db.find('categories', {}),
       db.find('warehouses', {}),
       db.find('inventories', { productId: id }),
-      db.find('stockTransactions', { productId: id }, { sort: { transactionDate: -1, createdAt: -1 } }),
+      db.find('stockTransactions', { productId: id }, { sort: { transactionDate: 1, createdAt: 1 } }),
       db.find('suppliers', {}),
       db.find('users', {}),
     ]);
