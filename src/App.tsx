@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import { Layout, type NavSection } from './components/Layout';
 import { ToastBanner, type ToastMessage } from './components/ui/Common';
+import { useTheme } from './hooks/useTheme';
 import { apiRequest, setAuthToken } from './lib/api';
 import type { AuthUser, CompanySettings, LanguageCode, NotificationItem } from './types/wms';
 import { AdjustmentsView, StockCountView } from './views/AdjustmentsAndCountView';
@@ -28,6 +29,7 @@ export default function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const { theme, setTheme, toggleTheme } = useTheme();
 
   const pushToast = useCallback((type: ToastMessage['type'], text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -107,7 +109,9 @@ export default function App() {
           companyName={companyMeta.name}
           companyLogo={companyMeta.logo}
           lang={lang}
+          theme={theme}
           onChangeLang={setLang}
+          onToggleTheme={toggleTheme}
           onAuthenticated={(authUser) => {
             setInitialized(true);
             setUser(authUser);
@@ -127,11 +131,13 @@ export default function App() {
         user={user}
         settings={settings}
         lang={lang}
+        theme={theme}
         activeNav={activeNav}
         unreadNotifications={unreadCount}
         notifications={notifications}
         onNavigate={setActiveNav}
         onChangeLang={setLang}
+        onToggleTheme={toggleTheme}
         onLogout={handleLogout}
         onToast={pushToast}
         onRefreshNotifications={refreshNotifications}
@@ -194,6 +200,8 @@ export default function App() {
         {activeNav === 'settings' && (
           <SettingsView
             lang={lang}
+            theme={theme}
+            onChangeTheme={setTheme}
             onSettingsUpdated={(updated) => {
               setSettings(updated);
               setLang(updated.language);

@@ -178,6 +178,350 @@ export async function confirmStockOutTransaction(
   });
 }
 
+export async function updateStockInTransaction(
+  txId: string,
+  payload: {
+    warehouseId?: string;
+    productId?: string;
+    quantity?: number;
+    unit?: string;
+    purchasePrice?: number | null;
+    supplierId?: string | null;
+    invoiceNumber?: string;
+    notes?: string;
+    attachmentName?: string;
+  },
+  user: AuthUser,
+  ipAddress?: string
+) {
+  return withTransaction(async (txDb) => {
+    const existing = await txDb.findById('stockTransactions', txId);
+    if (!existing || existing.movementType !== 'STOCK_IN') {
+      throw new Error('Stock In transaction not found');
+    }
+    if (existing.status === 'CANCELLED') {
+      throw new Error('Cancelled transactions cannot be edited');
+    }
+
+    const nextWarehouseId = String(payload.warehouseId || existing.warehouseId);
+    const nextProductId = String(payload.productId || existing.productId);
+    const nextQty = payload.quantity !== undefined ? Number(payload.quantity) : Number(existing.quantity);
+    const nextPrice =
+      payload.purchasePrice !== undefined && payload.purchasePrice !== null
+        ? Math.max(0, Number(payload.purchasePrice))
+        : Number(existing.unitPrice || 0);
+
+    if (!Number.isFinite(nextQty) || nextQty <= 0) {
+      throw new Error('Quantity must be greater than zero');
+    }
+    if (!Number.isFinite(nextPrice) || nextPrice < 0) {
+      throw new Error('Purchase price cannot be negative');
+    }
+
+    const nextWarehouse = await txDb.findById('warehouses', nextWarehouseId);
+    const nextProduct = await txDb.findById('products', nextProductId);
+    if (!nextWarehouse) throw new Error('Warehouse not found');
+    if (!nextProduct) throw new Error('Product not found');
+
+    const nextUnit = String(payload.unit || (nextProductId !== String(existing.productId) ? nextProduct.unit : existing.unit));
+    const nextSupplierId =
+      payload.supplierId !== undefined ? payload.supplierId || null : existing.supplierId || null;
+    const nextInvoice =
+      payload.invoiceNumber !== undefined ? String(payload.invoiceNumber).trim() : existing.invoiceNumber || '';
+    const nextNotes = payload.notes !== undefined ? String(payload.notes).trim() : existing.notes || '';
+    const nextAttachment =
+      payload.attachmentName !== undefined ? String(payload.attachmentName).trim() : existing.attachmentName || '';
+
+    if (existing.status === 'DRAFT') {
+      const updatedDraft = await txDb.updateById('stockTransactions', existing._id, {
+        warehouseId: nextWarehouseId,
+        productId: nextProductId,
+        quantity: nextQty,
+        unit: nextUnit,
+        unitPrice: nextPrice,
+        totalAmount: Number((nextQty * nextPrice).toFixed(2)),
+        supplierId: nextSupplierId,
+        invoiceNumber: nextInvoice,
+        notes: nextNotes,
+        attachmentName: nextAttachment,
+      });
+
+      await recordAuditLog(txDb, user, {
+        action: 'EDIT_STOCK_IN_DRAFT',
+        entityType: 'StockTransaction',
+        entityId: existing._id,
+        warehouseId: nextWarehouseId,
+        details: `Edited Stock In draft ${existing.transactionNumber}: ${nextQty} ${nextProduct.name}`,
+        ipAddress,
+      });
+
+      return updatedDraft;
+    }
+
+    // CONFIRMED transaction: reverse old inventory effect, then apply corrected receipt
+    const oldWarehouseId = String(existing.warehouseId);
+    const oldProductId = String(existing.productId);
+    const oldQty = Number(existing.quantity);
+    const oldPrice = Number(existing.unitPrice || 0);
+    const sameTarget = oldWarehouseId === nextWarehouseId && oldProductId === nextProductId;
+
+    const oldWarehouse = await txDb.findById('warehouses', oldWarehouseId);
+    const oldProduct = await txDb.findById('products', oldProductId);
+    const oldInv = await txDb.findOne('inventories', {
+      productId: oldProductId,
+      warehouseId: oldWarehouseId,
+    });
+    const oldCurrQty = Number(oldInv?.availableQuantity || 0);
+
+    if (!sameTarget && oldCurrQty < oldQty) {
+      throw new Error(
+        `Cannot reassign ${existing.transactionNumber}: remaining stock in ${oldWarehouse?.name || 'original warehouse'} (${oldCurrQty}) is less than original received quantity (${oldQty}).`
+      );
+    }
+    if (sameTarget && oldCurrQty - oldQty + nextQty < 0) {
+      throw new Error(
+        `Cannot reduce quantity to ${nextQty}: stock already issued from ${nextWarehouse.name} leaves only ${oldCurrQty - oldQty + nextQty} (< 0).`
+      );
+    }
+
+    const revertedOldQty = Math.max(0, oldCurrQty - oldQty);
+    const oldCurrAvg = Number(oldInv?.averageCost || oldPrice || oldProduct?.purchasePrice || 0);
+    const revertedOldAvg =
+      revertedOldQty > 0
+        ? Math.max(0, Number((((oldCurrQty * oldCurrAvg) - (oldQty * oldPrice)) / revertedOldQty).toFixed(4)))
+        : Number(oldProduct?.purchasePrice || oldCurrAvg || 0);
+
+    if (oldInv) {
+      await txDb.updateById('inventories', oldInv._id, {
+        availableQuantity: revertedOldQty,
+        averageCost: revertedOldAvg,
+        totalValue: Number((revertedOldQty * revertedOldAvg).toFixed(2)),
+        lastUpdated: new Date().toISOString(),
+      });
+    }
+
+    const targetInv = sameTarget
+      ? oldInv || (await getOrCreateInventory(txDb, nextProductId, nextWarehouseId, nextProduct.purchasePrice))
+      : await getOrCreateInventory(txDb, nextProductId, nextWarehouseId, nextProduct.purchasePrice);
+
+    const prevTargetQty = sameTarget ? revertedOldQty : Number(targetInv.availableQuantity || 0);
+    const prevTargetAvg = sameTarget
+      ? revertedOldAvg
+      : Number(targetInv.averageCost || nextProduct.purchasePrice || 0);
+    const newTargetQty = prevTargetQty + nextQty;
+    const newTargetAvg =
+      newTargetQty > 0
+        ? Number((((prevTargetQty * prevTargetAvg) + (nextQty * nextPrice)) / newTargetQty).toFixed(4))
+        : nextPrice;
+    const newTargetValue = Number((newTargetQty * newTargetAvg).toFixed(2));
+
+    await txDb.updateById('inventories', targetInv._id, {
+      availableQuantity: newTargetQty,
+      averageCost: newTargetAvg,
+      totalValue: newTargetValue,
+      lastUpdated: new Date().toISOString(),
+    });
+
+    const updatedTx = await txDb.updateById('stockTransactions', existing._id, {
+      warehouseId: nextWarehouseId,
+      productId: nextProductId,
+      quantity: nextQty,
+      previousQuantity: prevTargetQty,
+      quantityIn: nextQty,
+      quantityOut: 0,
+      newQuantity: newTargetQty,
+      unit: nextUnit,
+      unitPrice: nextPrice,
+      totalAmount: Number((nextQty * nextPrice).toFixed(2)),
+      supplierId: nextSupplierId,
+      invoiceNumber: nextInvoice,
+      notes: nextNotes,
+      attachmentName: nextAttachment,
+    });
+
+    if (!sameTarget && oldWarehouse && oldProduct) {
+      await checkAndEmitStockAlerts(txDb, oldWarehouse._id, oldWarehouse.name, oldProduct, revertedOldQty);
+    }
+    await checkAndEmitStockAlerts(txDb, nextWarehouse._id, nextWarehouse.name, nextProduct, newTargetQty);
+
+    await recordAuditLog(txDb, user, {
+      action: 'EDIT_CONFIRMED_STOCK_IN',
+      entityType: 'StockTransaction',
+      entityId: existing._id,
+      warehouseId: nextWarehouseId,
+      details: `Edited confirmed Stock In ${existing.transactionNumber}: ${oldProduct?.name || oldProductId} (${oldQty} @ $${oldPrice} in ${oldWarehouse?.name || oldWarehouseId}) -> ${nextProduct.name} (${nextQty} @ $${nextPrice} in ${nextWarehouse.name})`,
+      ipAddress,
+    });
+
+    return updatedTx;
+  });
+}
+
+export async function updateStockOutTransaction(
+  txId: string,
+  payload: {
+    warehouseId?: string;
+    productId?: string;
+    quantity?: number;
+    destinationCustomer?: string;
+    referenceNumber?: string;
+    reason?: string;
+    notes?: string;
+  },
+  user: AuthUser,
+  ipAddress?: string
+) {
+  return withTransaction(async (txDb) => {
+    const existing = await txDb.findById('stockTransactions', txId);
+    if (!existing || existing.movementType !== 'STOCK_OUT') {
+      throw new Error('Stock Out transaction not found');
+    }
+    if (existing.status === 'CANCELLED') {
+      throw new Error('Cancelled transactions cannot be edited');
+    }
+
+    const nextWarehouseId = String(payload.warehouseId || existing.warehouseId);
+    const nextProductId = String(payload.productId || existing.productId);
+    const nextQty = payload.quantity !== undefined ? Number(payload.quantity) : Number(existing.quantity);
+
+    if (!Number.isFinite(nextQty) || nextQty <= 0) {
+      throw new Error('Requested quantity must be greater than zero');
+    }
+
+    const nextWarehouse = await txDb.findById('warehouses', nextWarehouseId);
+    const nextProduct = await txDb.findById('products', nextProductId);
+    if (!nextWarehouse) throw new Error('Warehouse not found');
+    if (!nextProduct) throw new Error('Product not found');
+
+    const nextCustomer =
+      payload.destinationCustomer !== undefined
+        ? String(payload.destinationCustomer).trim()
+        : existing.destinationCustomer || '';
+    const nextReference =
+      payload.referenceNumber !== undefined ? String(payload.referenceNumber).trim() : existing.referenceNumber || '';
+    const nextReason = payload.reason !== undefined ? String(payload.reason).trim() : existing.reason || '';
+    const nextNotes = payload.notes !== undefined ? String(payload.notes).trim() : existing.notes || '';
+
+    if (existing.status === 'DRAFT') {
+      const targetInv = await txDb.findOne('inventories', {
+        productId: nextProductId,
+        warehouseId: nextWarehouseId,
+      });
+      const available = Number(targetInv?.availableQuantity || 0);
+      if (available < nextQty) {
+        throw new Error(
+          `Insufficient stock in ${nextWarehouse.name}. Available: ${available} ${nextProduct.unit}, Requested: ${nextQty} ${nextProduct.unit}.`
+        );
+      }
+
+      const avgCost = Number(targetInv?.averageCost || nextProduct.purchasePrice || 0);
+      const updatedDraft = await txDb.updateById('stockTransactions', existing._id, {
+        warehouseId: nextWarehouseId,
+        productId: nextProductId,
+        quantity: nextQty,
+        previousQuantity: available,
+        newQuantity: available,
+        unit: nextProduct.unit,
+        unitPrice: avgCost,
+        totalAmount: Number((nextQty * avgCost).toFixed(2)),
+        destinationCustomer: nextCustomer,
+        referenceNumber: nextReference,
+        reason: nextReason,
+        notes: nextNotes,
+      });
+
+      await recordAuditLog(txDb, user, {
+        action: 'EDIT_STOCK_OUT_DRAFT',
+        entityType: 'StockTransaction',
+        entityId: existing._id,
+        warehouseId: nextWarehouseId,
+        details: `Edited Stock Out draft ${existing.transactionNumber}: ${nextQty} ${nextProduct.name}`,
+        ipAddress,
+      });
+
+      return updatedDraft;
+    }
+
+    // CONFIRMED transaction: restore old stock out qty first, then deduct new qty
+    const oldWarehouseId = String(existing.warehouseId);
+    const oldProductId = String(existing.productId);
+    const oldQty = Number(existing.quantity);
+    const sameTarget = oldWarehouseId === nextWarehouseId && oldProductId === nextProductId;
+
+    const oldWarehouse = await txDb.findById('warehouses', oldWarehouseId);
+    const oldProduct = await txDb.findById('products', oldProductId);
+    const oldInv = await getOrCreateInventory(
+      txDb,
+      oldProductId,
+      oldWarehouseId,
+      Number(existing.unitPrice || oldProduct?.purchasePrice || 0)
+    );
+    const restoredOldQty = Number(oldInv.availableQuantity || 0) + oldQty;
+    const oldAvgCost = Number(oldInv.averageCost || existing.unitPrice || oldProduct?.purchasePrice || 0);
+
+    await txDb.updateById('inventories', oldInv._id, {
+      availableQuantity: restoredOldQty,
+      totalValue: Number((restoredOldQty * oldAvgCost).toFixed(2)),
+      lastUpdated: new Date().toISOString(),
+    });
+
+    const targetInv = sameTarget
+      ? oldInv
+      : await txDb.findOne('inventories', {
+          productId: nextProductId,
+          warehouseId: nextWarehouseId,
+        });
+
+    const available = sameTarget ? restoredOldQty : Number(targetInv?.availableQuantity || 0);
+    if (!targetInv || available < nextQty) {
+      throw new Error(
+        `Insufficient stock in ${nextWarehouse.name}. Available: ${available} ${nextProduct.unit}, Requested: ${nextQty} ${nextProduct.unit}. Negative inventory is not permitted.`
+      );
+    }
+
+    const newTargetQty = available - nextQty;
+    const avgCost = sameTarget
+      ? oldAvgCost
+      : Number(targetInv.averageCost || nextProduct.purchasePrice || 0);
+
+    await txDb.updateById('inventories', targetInv._id, {
+      availableQuantity: newTargetQty,
+      totalValue: Number((newTargetQty * avgCost).toFixed(2)),
+      lastUpdated: new Date().toISOString(),
+    });
+
+    const updatedTx = await txDb.updateById('stockTransactions', existing._id, {
+      warehouseId: nextWarehouseId,
+      productId: nextProductId,
+      quantity: nextQty,
+      previousQuantity: available,
+      quantityIn: 0,
+      quantityOut: nextQty,
+      newQuantity: newTargetQty,
+      unit: nextProduct.unit,
+      unitPrice: avgCost,
+      totalAmount: Number((nextQty * avgCost).toFixed(2)),
+      destinationCustomer: nextCustomer,
+      referenceNumber: nextReference,
+      reason: nextReason,
+      notes: nextNotes,
+    });
+
+    await checkAndEmitStockAlerts(txDb, nextWarehouse._id, nextWarehouse.name, nextProduct, newTargetQty);
+
+    await recordAuditLog(txDb, user, {
+      action: 'EDIT_CONFIRMED_STOCK_OUT',
+      entityType: 'StockTransaction',
+      entityId: existing._id,
+      warehouseId: nextWarehouseId,
+      details: `Edited confirmed Stock Out ${existing.transactionNumber}: ${oldProduct?.name || oldProductId} (${oldQty} from ${oldWarehouse?.name || oldWarehouseId}) -> ${nextProduct.name} (${nextQty} from ${nextWarehouse.name})`,
+      ipAddress,
+    });
+
+    return updatedTx;
+  });
+}
+
 export async function dispatchTransfer(transferId: string, user: AuthUser, ipAddress?: string) {
   return withTransaction(async (txDb) => {
     const transfer = await txDb.findById('stockTransfers', transferId);

@@ -1,15 +1,19 @@
 import { Globe, Lock, ShieldCheck, Warehouse as WarehouseIcon } from 'lucide-react';
 import React, { useState } from 'react';
+import type { ThemeMode } from '../hooks/useTheme';
 import { t } from '../i18n/translations';
 import { apiRequest, setAuthToken } from '../lib/api';
 import type { AuthUser, LanguageCode } from '../types/wms';
+import { ThemeToggle } from './ThemeToggle';
 
 interface AuthScreenProps {
   initialized: boolean;
   companyName: string;
   companyLogo?: string;
   lang: LanguageCode;
+  theme: ThemeMode;
   onChangeLang: (lang: LanguageCode) => void;
+  onToggleTheme: () => void;
   onAuthenticated: (user: AuthUser) => void;
 }
 
@@ -18,7 +22,9 @@ export function AuthScreen({
   companyName,
   companyLogo,
   lang,
+  theme,
   onChangeLang,
+  onToggleTheme,
   onAuthenticated,
 }: AuthScreenProps) {
   const [identifier, setIdentifier] = useState('');
@@ -130,7 +136,8 @@ export function AuthScreen({
             <span className="font-display font-bold text-slate-900">{companyName || 'Khayre WMS'}</span>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <Globe className="w-4 h-4 text-slate-500" />
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} lang={lang} showLabel />
+            <Globe className="w-4 h-4 text-slate-500 ml-1" />
             <button
               type="button"
               onClick={() => onChangeLang('so')}

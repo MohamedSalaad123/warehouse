@@ -9,7 +9,12 @@ import {
   requirePermission,
 } from '../middleware/auth.ts';
 import { generateSequenceNumber, recordAuditLog } from '../services/auditService.ts';
-import { confirmStockInTransaction, confirmStockOutTransaction } from '../services/inventoryService.ts';
+import {
+  confirmStockInTransaction,
+  confirmStockOutTransaction,
+  updateStockInTransaction,
+  updateStockOutTransaction,
+} from '../services/inventoryService.ts';
 
 export const stockInRouter = Router();
 stockInRouter.use(requireAuth);
@@ -168,39 +173,19 @@ stockInRouter.put('/:id', requirePermission('stockIn'), async (req: Authenticate
       res.status(404).json({ error: 'Stock In transaction not found' });
       return;
     }
-    if (existing.status !== 'DRAFT') {
-      res.status(409).json({ error: 'Only DRAFT transactions can be edited. Completed transactions are immutable.' });
-      return;
-    }
     if (!canAccessWarehouse(user, existing.warehouseId)) {
       res.status(403).json({ error: 'Unauthorized warehouse access' });
       return;
     }
-
-    const body = req.body;
-    const qty = body.quantity !== undefined ? Number(body.quantity) : existing.quantity;
-    const price = body.purchasePrice !== undefined ? Math.max(0, Number(body.purchasePrice)) : existing.unitPrice;
-    if (qty <= 0) {
-      res.status(400).json({ error: 'Quantity must be positive' });
+    if (req.body.warehouseId && !canAccessWarehouse(user, req.body.warehouseId)) {
+      res.status(403).json({ error: 'Unauthorized target warehouse access' });
       return;
     }
 
-    const updated = await db.updateById('stockTransactions', id, {
-      warehouseId: body.warehouseId || existing.warehouseId,
-      productId: body.productId || existing.productId,
-      quantity: qty,
-      unit: body.unit || existing.unit,
-      unitPrice: price,
-      totalAmount: Number((qty * price).toFixed(2)),
-      supplierId: body.supplierId !== undefined ? body.supplierId || null : existing.supplierId,
-      invoiceNumber: body.invoiceNumber !== undefined ? String(body.invoiceNumber).trim() : existing.invoiceNumber,
-      notes: body.notes !== undefined ? String(body.notes).trim() : existing.notes,
-      attachmentName: body.attachmentName !== undefined ? String(body.attachmentName).trim() : existing.attachmentName,
-    });
-
+    const updated = await updateStockInTransaction(id, req.body, user, req.ip);
     res.json({ data: updated });
   } catch (err: any) {
-    res.status(400).json({ error: err.message || 'Failed to update Stock In draft' });
+    res.status(400).json({ error: err.message || 'Failed to update Stock In transaction' });
   }
 });
 
@@ -341,6 +326,31 @@ stockOutRouter.post('/', requirePermission('stockOut'), idempotencyGuard, async 
     res.status(201).json({ data: draft });
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'Failed to create Stock Out' });
+  }
+});
+
+stockOutRouter.put('/:id', requirePermission('stockOut'), async (req: AuthenticatedRequest, res) => {
+  try {
+    const user = req.user!;
+    const id = String(req.params.id);
+    const existing = await db.findById('stockTransactions', id);
+    if (!existing || existing.movementType !== 'STOCK_OUT') {
+      res.status(404).json({ error: 'Stock Out transaction not found' });
+      return;
+    }
+    if (!canAccessWarehouse(user, existing.warehouseId)) {
+      res.status(403).json({ error: 'Unauthorized warehouse access' });
+      return;
+    }
+    if (req.body.warehouseId && !canAccessWarehouse(user, req.body.warehouseId)) {
+      res.status(403).json({ error: 'Unauthorized target warehouse access' });
+      return;
+    }
+
+    const updated = await updateStockOutTransaction(id, req.body, user, req.ip);
+    res.json({ data: updated });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Failed to update Stock Out transaction' });
   }
 });
 

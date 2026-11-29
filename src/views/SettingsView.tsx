@@ -1,5 +1,6 @@
 import { Download, Save } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import type { ThemeMode } from '../hooks/useTheme';
 import { t } from '../i18n/translations';
 import { apiRequest, downloadAuthenticatedFile } from '../lib/api';
 import type { CompanySettings, LanguageCode, RolePermissionSet, UserRole } from '../types/wms';
@@ -34,10 +35,14 @@ const PERMISSION_KEYS: Array<keyof RolePermissionSet> = [
 
 export function SettingsView({
   lang,
+  theme,
+  onChangeTheme,
   onSettingsUpdated,
   onToast,
 }: {
   lang: LanguageCode;
+  theme: ThemeMode;
+  onChangeTheme: (theme: ThemeMode) => void;
   onSettingsUpdated: (s: CompanySettings) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
@@ -159,6 +164,17 @@ export function SettingsView({
               <option value="YYYY-MM-DD">YYYY-MM-DD</option>
               <option value="DD/MM/YYYY">DD/MM/YYYY</option>
               <option value="MM/DD/YYYY">MM/DD/YYYY</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">{t(lang, 'themeLabel')}</label>
+            <select
+              value={theme}
+              onChange={(e) => onChangeTheme(e.target.value as ThemeMode)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+            >
+              <option value="light">{t(lang, 'lightMode')}</option>
+              <option value="dark">{t(lang, 'darkMode')}</option>
             </select>
           </div>
           <div>

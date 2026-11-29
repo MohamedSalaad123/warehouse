@@ -23,9 +23,11 @@ import {
 import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n/translations';
 import { apiRequest } from '../lib/api';
+import type { ThemeMode } from '../hooks/useTheme';
 import type { AuthUser, CompanySettings, LanguageCode, NotificationItem } from '../types/wms';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ThemeToggle } from './ThemeToggle';
 import { Modal } from './ui/Common';
 
 export type NavSection =
@@ -48,11 +50,13 @@ interface LayoutProps {
   user: AuthUser;
   settings: CompanySettings | null;
   lang: LanguageCode;
+  theme: ThemeMode;
   activeNav: NavSection;
   unreadNotifications: number;
   notifications: NotificationItem[];
   onNavigate: (nav: NavSection) => void;
   onChangeLang: (lang: LanguageCode) => void;
+  onToggleTheme: () => void;
   onLogout: () => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
   onRefreshNotifications: () => void;
@@ -63,11 +67,13 @@ export function Layout({
   user,
   settings,
   lang,
+  theme,
   activeNav,
   unreadNotifications,
   notifications,
   onNavigate,
   onChangeLang,
+  onToggleTheme,
   onLogout,
   onToast,
   onRefreshNotifications,
@@ -388,6 +394,7 @@ export function Layout({
 
           <div className="flex items-center gap-3 shrink-0">
             <PWAInstallButton lang={lang} />
+            <ThemeToggle theme={theme} onToggle={onToggleTheme} lang={lang} />
 
             {/* Language Selector */}
             <div className="flex items-center border border-slate-200 rounded-md overflow-hidden bg-slate-50">

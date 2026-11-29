@@ -56,7 +56,8 @@ export function StockInOutView({
   const [page, setPage] = useState(1);
 
   const [formOpen, setFormOpen] = useState(false);
-  const [editingDraft, setEditingDraft] = useState<StockTransaction | null>(null);
+  const [editingTx, setEditingTx] = useState<StockTransaction | null>(null);
+  const [hidePriceOnEdit, setHidePriceOnEdit] = useState(false);
   const [form, setForm] = useState({
     warehouseId: '',
     productId: '',
@@ -113,7 +114,8 @@ export function StockInOutView({
   }, [mode, warehouseFilter, statusFilter, search]);
 
   const openCreate = () => {
-    setEditingDraft(null);
+    setEditingTx(null);
+    setHidePriceOnEdit(false);
     const defaultWh = user.assignedWarehouseId || warehouses[0]?._id || '';
     const defaultProd = products[0];
     setForm({
@@ -132,13 +134,14 @@ export function StockInOutView({
     setFormOpen(true);
   };
 
-  const openEditDraft = (tx: StockTransaction) => {
-    setEditingDraft(tx);
+  const openEditTx = (tx: StockTransaction) => {
+    setEditingTx(tx);
+    setHidePriceOnEdit(tx.unitPrice === null || tx.unitPrice === undefined);
     setForm({
       warehouseId: tx.warehouseId,
       productId: tx.productId,
       quantity: tx.quantity,
-      purchasePrice: tx.unitPrice || 0,
+      purchasePrice: tx.unitPrice ?? 0,
       supplierId: tx.supplierId || '',
       invoiceNumber: tx.invoiceNumber || '',
       destinationCustomer: tx.destinationCustomer || '',
@@ -151,18 +154,30 @@ export function StockInOutView({
   };
 
   const selectedProduct = products.find((p) => p._id === form.productId);
-  const availableStock = inventoryMap.get(`${form.warehouseId}:${form.productId}`) ?? 0;
+  const rawAvailableStock = inventoryMap.get(`${form.warehouseId}:${form.productId}`) ?? 0;
+  const effectiveAvailableStock =
+    mode === 'OUT' &&
+    editingTx?.status === 'CONFIRMED' &&
+    form.warehouseId === editingTx.warehouseId &&
+    form.productId === editingTx.productId
+      ? rawAvailableStock + Number(editingTx.quantity || 0)
+      : rawAvailableStock;
 
   const submitForm = async (confirmImmediately: boolean) => {
     setSaving(true);
     try {
-      if (editingDraft) {
-        await apiRequest(`${endpoint}/${editingDraft._id}`, {
+      const payload: Record<string, any> = { ...form };
+      if (mode === 'IN' && hidePriceOnEdit) {
+        delete payload.purchasePrice;
+      }
+
+      if (editingTx) {
+        await apiRequest(`${endpoint}/${editingTx._id}`, {
           method: 'PUT',
-          body: form,
+          body: payload,
         });
-        if (confirmImmediately) {
-          await apiRequest(`${endpoint}/${editingDraft._id}/confirm`, {
+        if (editingTx.status === 'DRAFT' && confirmImmediately) {
+          await apiRequest(`${endpoint}/${editingTx._id}/confirm`, {
             method: 'POST',
             idempotent: true,
           });
@@ -171,12 +186,18 @@ export function StockInOutView({
         await apiRequest(endpoint, {
           method: 'POST',
           idempotent: confirmImmediately,
-          body: { ...form, confirmImmediately },
+          body: { ...payload, confirmImmediately },
         });
       }
+
+      const isConfirmedEdit = editingTx?.status === 'CONFIRMED';
       onToast(
         'success',
-        confirmImmediately
+        isConfirmedEdit
+          ? lang === 'so'
+            ? 'Xawaaladda waa la saxay kaydkana waa la cusboonaysiiyay'
+            : 'Transaction updated and inventory reconciled'
+          : confirmImmediately
           ? lang === 'so'
             ? 'Xawaaladda waa la xaqiijiyay kaydkana waa la cusboonaysiiyay'
             : 'Transaction confirmed and inventory updated'
@@ -373,27 +394,25 @@ export function StockInOutView({
                         >
                           <Eye className="w-4 h-4" />
                         </button>
+                        {canCreate && tx.status !== 'CANCELLED' && (
+                          <button
+                            type="button"
+                            onClick={() => openEditTx(tx)}
+                            className="p-1.5 text-slate-600 hover:text-[#1E4E79] rounded hover:bg-slate-100"
+                            title={t(lang, 'edit')}
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                        )}
                         {tx.status === 'DRAFT' && canCreate && (
-                          <>
-                            {mode === 'IN' && (
-                              <button
-                                type="button"
-                                onClick={() => openEditDraft(tx)}
-                                className="p-1.5 text-slate-600 hover:text-[#1E4E79] rounded hover:bg-slate-100"
-                                title={t(lang, 'edit')}
-                              >
-                                <Edit2 className="w-4 h-4" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setConfirmTarget(tx)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              {t(lang, 'confirmTx')}
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmTarget(tx)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            {t(lang, 'confirmTx')}
+                          </button>
                         )}
                       </div>
                     </td>
@@ -416,16 +435,30 @@ export function StockInOutView({
       {/* Create / Edit Modal */}
       <Modal
         open={formOpen}
-        title={mode === 'IN' ? t(lang, 'newStockIn') : t(lang, 'newStockOut')}
+        title={
+          editingTx
+            ? `${t(lang, 'edit')} — ${editingTx.transactionNumber}`
+            : mode === 'IN'
+            ? t(lang, 'newStockIn')
+            : t(lang, 'newStockOut')
+        }
         onClose={() => setFormOpen(false)}
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            submitForm(mode === 'OUT');
+            submitForm(editingTx?.status === 'CONFIRMED' ? false : mode === 'OUT');
           }}
           className="space-y-4"
         >
+          {editingTx?.status === 'CONFIRMED' && (
+            <div className="px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900 leading-relaxed">
+              {lang === 'so'
+                ? 'Fiiro gaar ah: Wax ka beddelka xawaalad hore loo xaqiijiyay wuxuu si toos ah u saxayaa kaydka bakhaarka wuxuuna ku darayaa diiwaanka hantidhawrka.'
+                : 'Note: Editing a confirmed transaction automatically recalculates warehouse stock balances and records an audit trail entry.'}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">{t(lang, 'warehouse')} *</label>
@@ -472,7 +505,7 @@ export function StockInOutView({
             <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-md flex justify-between text-xs">
               <span className="text-slate-600">{t(lang, 'availableQty')}:</span>
               <span className="font-mono font-bold text-slate-900">
-                {formatNumber(availableStock)} {selectedProduct?.unit || ''}
+                {formatNumber(effectiveAvailableStock)} {selectedProduct?.unit || ''}
               </span>
             </div>
           )}
@@ -485,7 +518,7 @@ export function StockInOutView({
               <input
                 type="number"
                 min="1"
-                max={mode === 'OUT' ? availableStock : undefined}
+                max={mode === 'OUT' ? effectiveAvailableStock : undefined}
                 required
                 value={form.quantity}
                 onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })}
@@ -494,18 +527,22 @@ export function StockInOutView({
             </div>
 
             {mode === 'IN' ? (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">{t(lang, 'purchasePrice')} *</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  required
-                  value={form.purchasePrice}
-                  onChange={(e) => setForm({ ...form, purchasePrice: Number(e.target.value) })}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-                />
-              </div>
+              !hidePriceOnEdit ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{t(lang, 'purchasePrice')} *</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={form.purchasePrice}
+                    onChange={(e) => setForm({ ...form, purchasePrice: Number(e.target.value) })}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+                  />
+                </div>
+              ) : (
+                <div />
+              )
             ) : (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -592,22 +629,34 @@ export function StockInOutView({
             >
               {t(lang, 'cancel')}
             </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => submitForm(false)}
-              className="px-4 py-2 text-sm font-medium border border-[#1E4E79] text-[#1E4E79] rounded-md hover:bg-slate-50"
-            >
-              {t(lang, 'saveDraft')}
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => submitForm(true)}
-              className="px-4 py-2 text-sm font-medium bg-[#1E4E79] text-white rounded-md hover:bg-[#163A5C]"
-            >
-              {saving ? t(lang, 'loading') : t(lang, 'confirmNow')}
-            </button>
+            {editingTx?.status === 'CONFIRMED' ? (
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 text-sm font-medium bg-[#1E4E79] text-white rounded-md hover:bg-[#163A5C]"
+              >
+                {saving ? t(lang, 'loading') : t(lang, 'save')}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => submitForm(false)}
+                  className="px-4 py-2 text-sm font-medium border border-[#1E4E79] text-[#1E4E79] rounded-md hover:bg-slate-50"
+                >
+                  {t(lang, 'saveDraft')}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => submitForm(true)}
+                  className="px-4 py-2 text-sm font-medium bg-[#1E4E79] text-white rounded-md hover:bg-[#163A5C]"
+                >
+                  {saving ? t(lang, 'loading') : t(lang, 'confirmNow')}
+                </button>
+              </>
+            )}
           </div>
         </form>
       </Modal>

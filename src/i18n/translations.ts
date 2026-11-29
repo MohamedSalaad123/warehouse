@@ -190,6 +190,9 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     languageLabel: 'Luuqadda Nidaamka',
     dateFormatLabel: 'Qaabka Taariikhda',
     currencyLabel: 'Lacagta',
+    themeLabel: 'Muuqaalka Nidaamka',
+    lightMode: 'Iftiin (Light)',
+    darkMode: 'Madow (Dark)',
   },
   en: {
     appName: 'Khayre Warehouse System',
@@ -380,6 +383,9 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     languageLabel: 'Interface Language',
     dateFormatLabel: 'Date Format',
     currencyLabel: 'Currency',
+    themeLabel: 'Appearance Theme',
+    lightMode: 'Light Mode',
+    darkMode: 'Dark Mode',
   },
 };
 

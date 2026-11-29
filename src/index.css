@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -7,10 +8,20 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
+  html.dark {
+    color-scheme: dark;
+  }
+
   body {
     font-family: var(--font-body);
     background-color: #f8fafc;
     color: #0f172a;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  html.dark body {
+    background-color: #0b1120;
+    color: #e2e8f0;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -22,12 +33,155 @@
   }
 }
 
+/* Global Dark Mode surface & control palette (excludes print-only sheets) */
+html.dark .bg-white:not(.print-only):not(.print-only *):not(img) {
+  background-color: #111a2e;
+}
+
+html.dark .bg-slate-50:not(.print-only):not(.print-only *),
+html.dark .bg-slate-50\/70:not(.print-only):not(.print-only *) {
+  background-color: #0b1120;
+}
+
+html.dark .bg-slate-100:not(.print-only):not(.print-only *) {
+  background-color: #172239;
+}
+
+html.dark .border-slate-200:not(.print-only):not(.print-only *),
+html.dark .border-slate-300:not(.print-only):not(.print-only *),
+html.dark .border-slate-100:not(.print-only):not(.print-only *) {
+  border-color: #24324d;
+}
+
+html.dark .divide-slate-100 > :not(:last-child),
+html.dark .divide-slate-200 > :not(:last-child) {
+  border-color: #1f2b44;
+}
+
+html.dark .text-slate-900:not(.print-only):not(.print-only *) {
+  color: #f1f5f9;
+}
+
+html.dark .text-slate-800:not(.print-only):not(.print-only *) {
+  color: #e2e8f0;
+}
+
+html.dark .text-slate-700:not(.print-only):not(.print-only *) {
+  color: #cbd5e1;
+}
+
+html.dark .text-slate-600:not(.print-only):not(.print-only *) {
+  color: #94a3b8;
+}
+
+html.dark .text-slate-500:not(.print-only):not(.print-only *) {
+  color: #94a3b8;
+}
+
+html.dark .text-slate-400:not(.print-only):not(.print-only *) {
+  color: #64748b;
+}
+
+html.dark .hover\:bg-slate-50:hover:not(.print-only):not(.print-only *),
+html.dark .hover\:bg-slate-100:hover:not(.print-only):not(.print-only *) {
+  background-color: #1a2742;
+}
+
+html.dark .hover\:bg-slate-200\/60:hover,
+html.dark .hover\:bg-slate-200\/70:hover {
+  background-color: #243454;
+}
+
+html.dark .text-\[\#1E4E79\]:not(.print-only):not(.print-only *) {
+  color: #60a5fa;
+}
+
+html.dark .hover\:text-\[\#1E4E79\]:hover {
+  color: #93c5fd;
+}
+
+html.dark .border-\[\#1E4E79\] {
+  border-color: #3b82f6;
+}
+
+/* Form controls in dark mode */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+html.dark select,
+html.dark textarea {
+  background-color: #0f172a;
+  border-color: #2c3c5c;
+  color: #f1f5f9;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
+}
+
+/* Status & alert surfaces in dark mode */
+html.dark .bg-emerald-50 {
+  background-color: rgba(6, 78, 59, 0.35);
+}
+html.dark .border-emerald-200 {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+html.dark .text-emerald-700,
+html.dark .text-emerald-900 {
+  color: #6ee7b7;
+}
+
+html.dark .bg-amber-50 {
+  background-color: rgba(120, 53, 15, 0.32);
+}
+html.dark .border-amber-200,
+html.dark .border-amber-300 {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+html.dark .text-amber-700,
+html.dark .text-amber-800,
+html.dark .text-amber-900 {
+  color: #fcd34d;
+}
+
+html.dark .bg-red-50 {
+  background-color: rgba(127, 29, 29, 0.35);
+}
+html.dark .border-red-200 {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+html.dark .text-red-700,
+html.dark .text-red-800,
+html.dark .text-red-900 {
+  color: #fca5a5;
+}
+
+html.dark .bg-sky-50\/40 {
+  background-color: rgba(14, 116, 144, 0.2);
+}
+
+/* Recharts dark mode contrast */
+html.dark .recharts-cartesian-grid line {
+  stroke: #24324d;
+}
+
+html.dark .recharts-text {
+  fill: #94a3b8;
+}
+
+html.dark .recharts-default-tooltip {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
 @media print {
   .no-print {
     display: none !important;
   }
   .print-only {
     display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
   }
   .page-break-after-always {
     break-after: page;
@@ -35,5 +189,6 @@
   }
   body {
     background: #ffffff !important;
+    color: #0f172a !important;
   }
 }
