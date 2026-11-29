@@ -7,6 +7,7 @@ import {
   Boxes,
   ClipboardCheck,
   Globe,
+  History,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -43,6 +44,7 @@ export type NavSection =
   | 'suppliers'
   | 'employees'
   | 'reports'
+  | 'activity-log'
   | 'notifications'
   | 'settings';
 
@@ -55,6 +57,7 @@ interface LayoutProps {
   unreadNotifications: number;
   notifications: NotificationItem[];
   onNavigate: (nav: NavSection) => void;
+  onOpenProduct?: (productId: string) => void;
   onChangeLang: (lang: LanguageCode) => void;
   onToggleTheme: () => void;
   onLogout: () => void;
@@ -72,6 +75,7 @@ export function Layout({
   unreadNotifications,
   notifications,
   onNavigate,
+  onOpenProduct,
   onChangeLang,
   onToggleTheme,
   onLogout,
@@ -159,6 +163,12 @@ export function Layout({
       visible: user.permissions.manageEmployees || user.role === 'SUPER_ADMIN' || user.role === 'GENERAL_MANAGER' || user.role === 'WAREHOUSE_MANAGER',
     },
     { id: 'reports', label: t(lang, 'navReports'), icon: <BarChart3 className="w-4 h-4" />, visible: true },
+    {
+      id: 'activity-log',
+      label: t(lang, 'navActivityLog'),
+      icon: <History className="w-4 h-4" />,
+      visible: user.permissions.viewAuditLogs || user.role === 'SUPER_ADMIN',
+    },
     { id: 'notifications', label: t(lang, 'navNotifications'), icon: <Bell className="w-4 h-4" />, visible: true },
     {
       id: 'settings',
@@ -332,7 +342,11 @@ export function Layout({
                           key={p._id}
                           type="button"
                           onClick={() => {
-                            onNavigate('products');
+                            if (onOpenProduct) {
+                              onOpenProduct(p._id);
+                            } else {
+                              onNavigate('products');
+                            }
                             setSearchOpen(false);
                           }}
                           className="w-full text-left px-2 py-1.5 rounded hover:bg-slate-50 flex justify-between"

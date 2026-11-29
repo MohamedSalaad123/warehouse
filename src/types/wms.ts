@@ -313,6 +313,21 @@ export interface NotificationItem {
   createdAt: string;
 }
 
+export interface AuditLogStockTransactionMeta {
+  transactionNumber: string;
+  movementType: string;
+  direction: 'IN' | 'OUT' | string;
+  quantity: number;
+  unit: string;
+  productName: string;
+  productSku: string;
+  status: string;
+  performedByName: string;
+  confirmedByName: string;
+  transactionDate: string;
+  totalAmount: number | null;
+}
+
 export interface AuditLogItem {
   _id: string;
   userId: string;
@@ -322,6 +337,10 @@ export interface AuditLogItem {
   entityType: string;
   entityId: string;
   warehouseId?: string | null;
+  warehouseName?: string;
+  warehouseCode?: string;
+  referenceNumber?: string;
+  stockTransaction?: AuditLogStockTransactionMeta | null;
   details: string;
   ipAddress?: string;
   createdAt: string;

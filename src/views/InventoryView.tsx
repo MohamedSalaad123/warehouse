@@ -8,10 +8,12 @@ import { EmptyState, PaginationBar, StatusLabel, TableSkeleton } from '../compon
 export function InventoryView({
   user,
   lang,
+  onOpenProduct,
   onToast,
 }: {
   user: AuthUser;
   lang: LanguageCode;
+  onOpenProduct?: (productId: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
   const [viewMode, setViewMode] = useState<'warehouse' | 'global'>('warehouse');
@@ -197,7 +199,19 @@ export function InventoryView({
               <tbody className="divide-y divide-slate-100">
                 {paged.map((r) => (
                   <tr key={r._id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium text-slate-900">{r.productName}</td>
+                    <td className="px-4 py-3 font-medium text-slate-900">
+                      {onOpenProduct ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenProduct(r.productId)}
+                          className="text-left font-medium text-slate-900 hover:text-[#1E4E79] hover:underline"
+                        >
+                          {r.productName}
+                        </button>
+                      ) : (
+                        r.productName
+                      )}
+                    </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-600">{r.productSku}</td>
                     <td className="px-4 py-3 text-slate-700">{r.warehouseName}</td>
                     <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">
@@ -264,7 +278,22 @@ export function InventoryView({
                         <td className="px-3 py-3 text-slate-500">
                           {isExp ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                         </td>
-                        <td className="px-4 py-3 font-medium text-slate-900">{r.product.name}</td>
+                        <td className="px-4 py-3 font-medium text-slate-900">
+                          {onOpenProduct ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenProduct(pid);
+                              }}
+                              className="text-left font-medium text-slate-900 hover:text-[#1E4E79] hover:underline"
+                            >
+                              {r.product.name}
+                            </button>
+                          ) : (
+                            r.product.name
+                          )}
+                        </td>
                         <td className="px-4 py-3 font-mono text-xs text-slate-600">{r.product.sku}</td>
                         <td className="px-4 py-3 text-slate-600">{r.product.categoryName}</td>
                         <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">

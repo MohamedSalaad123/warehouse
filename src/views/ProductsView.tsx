@@ -1,8 +1,9 @@
-import { Edit2, Eye, FolderPlus, Package, Plus, Printer, Search, Upload, X } from 'lucide-react';
+import { Edit2, Eye, FolderPlus, Package, Plus, Search, Upload, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { t } from '../i18n/translations';
-import { apiRequest, formatCurrency, formatDate, formatNumber } from '../lib/api';
+import { apiRequest, formatCurrency, formatNumber } from '../lib/api';
 import type { AuthUser, Category, LanguageCode, Product } from '../types/wms';
+import { ProductDetailView, type ProductDetailPayload } from '../components/ProductDetailView';
 import { ProductLabelModal } from '../components/ProductLabelModal';
 import { EmptyState, Modal, PaginationBar, StatusLabel, TableSkeleton } from '../components/ui/Common';
 
@@ -102,11 +103,15 @@ export function ProductsView({
   user,
   lang,
   dateFormat,
+  initialProductId,
+  onClearInitialProduct,
   onToast,
 }: {
   user: AuthUser;
   lang: LanguageCode;
   dateFormat: 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY';
+  initialProductId?: string | null;
+  onClearInitialProduct?: () => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
   const [products, setProducts] = useState<Product[]>([]);
@@ -140,7 +145,8 @@ export function ProductsView({
   const [catDesc, setCatDesc] = useState('');
 
   const [detailOpen, setDetailOpen] = useState(false);
-  const [detailData, setDetailData] = useState<any>(null);
+  const [detailData, setDetailData] = useState<ProductDetailPayload | null>(null);
+  const [detailRefreshing, setDetailRefreshing] = useState(false);
   const [labelOpen, setLabelOpen] = useState(false);
 
   const load = async () => {
@@ -207,14 +213,24 @@ export function ProductsView({
   };
 
   const openDetail = async (id: string) => {
+    setDetailRefreshing(true);
     try {
       const res = await apiRequest(`/api/products/${id}`);
       setDetailData(res);
       setDetailOpen(true);
     } catch (err: any) {
       onToast('error', err.message);
+    } finally {
+      setDetailRefreshing(false);
     }
   };
+
+  useEffect(() => {
+    if (initialProductId) {
+      openDetail(initialProductId);
+      onClearInitialProduct?.();
+    }
+  }, [initialProductId]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -223,6 +239,9 @@ export function ProductsView({
       if (editing) {
         await apiRequest(`/api/products/${editing._id}`, { method: 'PUT', body: form });
         onToast('success', lang === 'so' ? 'Alaabta waa la cusboonaysiiyay' : 'Product updated');
+        if (detailOpen && detailData?.product._id === editing._id) {
+          await openDetail(editing._id);
+        }
       } else {
         await apiRequest('/api/products', { method: 'POST', body: form });
         onToast('success', lang === 'so' ? 'Alaab cusub waa la daray' : 'Product created');
@@ -271,6 +290,24 @@ export function ProductsView({
   return (
     <>
       <div className={labelOpen ? 'space-y-6 no-print' : 'space-y-6'}>
+        {detailOpen && detailData ? (
+          <ProductDetailView
+            detail={detailData}
+            user={user}
+            lang={lang}
+            dateFormat={dateFormat}
+            refreshing={detailRefreshing}
+            onBack={() => {
+              setDetailOpen(false);
+              setDetailData(null);
+            }}
+            onRefresh={() => openDetail(detailData.product._id)}
+            onEditProduct={(prod) => openEdit(prod)}
+            onOpenLabels={() => setLabelOpen(true)}
+            onToast={onToast}
+          />
+        ) : (
+        <>
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900">{t(lang, 'navProducts')}</h1>
@@ -365,12 +402,16 @@ export function ProductsView({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {paged.map((p) => (
-                  <tr key={p._id} className="hover:bg-slate-50">
+                  <tr
+                    key={p._id}
+                    onClick={() => openDetail(p._id)}
+                    className="hover:bg-slate-50 cursor-pointer transition-colors"
+                  >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <ProductThumbnail src={p.imageUrl} alt={p.name} size="sm" />
                         <div className="min-w-0">
-                          <p className="font-medium text-slate-900 truncate">{p.name}</p>
+                          <p className="font-medium text-slate-900 hover:text-[#1E4E79] truncate">{p.name}</p>
                           {p.brand && <p className="text-xs text-slate-500 truncate">{p.brand}</p>}
                         </div>
                       </div>
@@ -389,7 +430,7 @@ export function ProductsView({
                       <StatusLabel status={p.status} label={p.status === 'ACTIVE' ? t(lang, 'active') : t(lang, 'inactive')} />
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
+                      <div className="inline-flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           onClick={() => openDetail(p._id)}
@@ -425,6 +466,8 @@ export function ProductsView({
           />
         </div>
       )}
+        </>
+        )}
 
       {/* Product Form Modal */}
       <Modal
@@ -690,140 +733,6 @@ export function ProductsView({
             </button>
           </div>
         </form>
-      </Modal>
-
-      {/* Product Detail Modal */}
-      <Modal
-        open={detailOpen && !labelOpen}
-        title={detailData?.product ? `${detailData.product.name} (${detailData.product.sku})` : ''}
-        onClose={() => setDetailOpen(false)}
-        maxWidth="max-w-4xl"
-      >
-        {detailData && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
-              <div className="flex items-start gap-4 flex-1 min-w-[260px]">
-                <ProductThumbnail src={detailData.product.imageUrl} alt={detailData.product.name} size="lg" />
-                <div className="flex-1 space-y-3">
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
-                    <div>
-                      <p className="text-slate-500">{t(lang, 'category')}</p>
-                      <p className="font-semibold text-slate-900 mt-0.5">{detailData.product.categoryName}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">{t(lang, 'unit')}</p>
-                      <p className="font-semibold text-slate-900 mt-0.5">{detailData.product.unit}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">{t(lang, 'barcode')}</p>
-                      <p className="font-mono font-semibold text-slate-900 mt-0.5">
-                        {detailData.product.barcode || detailData.product.sku}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-slate-500">{t(lang, 'totalStockQty')}</p>
-                      <p className="font-mono font-semibold text-slate-900 mt-0.5">
-                        {formatNumber(detailData.product.globalQuantity)}
-                      </p>
-                    </div>
-                    {user.permissions.viewValuation && (
-                      <div>
-                        <p className="text-slate-500">{t(lang, 'totalValue')}</p>
-                        <p className="font-mono font-semibold text-slate-900 mt-0.5">
-                          {formatCurrency(detailData.product.globalValue)}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                  {detailData.product.description && (
-                    <p className="text-xs text-slate-600 leading-relaxed">{detailData.product.description}</p>
-                  )}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setLabelOpen(true)}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-[#1E4E79] hover:bg-[#163A5C] rounded-md whitespace-nowrap shrink-0"
-              >
-                <Printer className="w-4 h-4" />
-                {t(lang, 'printBarcodeLabels')}
-              </button>
-            </div>
-
-            <div>
-              <h4 className="text-xs font-semibold text-slate-700 mb-2">
-                {lang === 'so' ? 'Kaydka Bakhaar Kasta' : 'Stock Across Warehouses'}
-              </h4>
-              <div className="border border-slate-200 rounded-md overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200">
-                    <tr>
-                      <th className="text-left px-3 py-2 font-semibold">{t(lang, 'warehouse')}</th>
-                      <th className="text-right px-3 py-2 font-semibold">{t(lang, 'availableQty')}</th>
-                      {user.permissions.viewValuation && (
-                        <th className="text-right px-3 py-2 font-semibold">{t(lang, 'totalValue')}</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {detailData.warehouseStock.map((w: any) => (
-                      <tr key={w._id}>
-                        <td className="px-3 py-2 font-medium">{w.warehouseName} ({w.warehouseCode})</td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">{formatNumber(w.availableQuantity)}</td>
-                        {user.permissions.viewValuation && (
-                          <td className="px-3 py-2 text-right font-mono tabular-nums">{formatCurrency(w.totalValue)}</td>
-                        )}
-                      </tr>
-                    ))}
-                    {detailData.warehouseStock.length === 0 && (
-                      <tr>
-                        <td colSpan={3} className="px-3 py-4 text-center text-slate-500">
-                          {t(lang, 'noData')}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div>
-              <h4 className="text-xs font-semibold text-slate-700 mb-2">{t(lang, 'stockLedger')}</h4>
-              <div className="border border-slate-200 rounded-md overflow-x-auto max-h-60">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200">
-                    <tr>
-                      <th className="text-left px-3 py-2 font-semibold">{t(lang, 'txNumber')}</th>
-                      <th className="text-left px-3 py-2 font-semibold">{t(lang, 'warehouse')}</th>
-                      <th className="text-left px-3 py-2 font-semibold">{t(lang, 'status')}</th>
-                      <th className="text-right px-3 py-2 font-semibold">{t(lang, 'quantity')}</th>
-                      <th className="text-left px-3 py-2 font-semibold">{t(lang, 'date')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {detailData.history.map((tx: any) => (
-                      <tr key={tx._id}>
-                        <td className="px-3 py-2 font-mono">{tx.transactionNumber}</td>
-                        <td className="px-3 py-2">{tx.warehouseName}</td>
-                        <td className="px-3 py-2">{tx.movementType}</td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">{formatNumber(tx.quantity)}</td>
-                        <td className="px-3 py-2 font-mono">{formatDate(tx.transactionDate, dateFormat)}</td>
-                      </tr>
-                    ))}
-                    {detailData.history.length === 0 && (
-                      <tr>
-                        <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
-                          {t(lang, 'noData')}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
       </Modal>
       </div>
 

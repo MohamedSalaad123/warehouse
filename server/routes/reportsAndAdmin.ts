@@ -469,20 +469,185 @@ settingsRouter.get('/backup', requirePermission('manageSettings'), async (_req, 
 export const auditLogsRouter = Router();
 auditLogsRouter.use(requireAuth);
 
+const ACTIVITY_CATEGORY_ENTITIES: Record<string, string[]> = {
+  STOCK: ['StockTransaction'],
+  TRANSFERS: ['StockTransfer'],
+  ADJUSTMENTS: ['StockAdjustment', 'StockCount'],
+  CATALOG: ['Product', 'Category', 'Warehouse', 'Supplier'],
+  AUTH: ['User'],
+  ADMIN: ['Employee', 'CompanySetting'],
+};
+
 auditLogsRouter.get('/', requirePermission('viewAuditLogs'), async (req: AuthenticatedRequest, res) => {
   try {
     const user = req.user!;
-    const entityType = String(req.query.entityType || '');
-    const query: Record<string, any> = {};
-    if (!hasGlobalWarehouseAccess(user) && user.assignedWarehouseId) {
-      query.warehouseId = user.assignedWarehouseId;
-    }
-    if (entityType && entityType !== 'ALL') {
-      query.entityType = entityType;
+    const entityType = String(req.query.entityType || '').trim();
+    const action = String(req.query.action || '').trim();
+    const actorUserId = String(req.query.userId || '').trim();
+    const warehouseIdParam = String(req.query.warehouseId || '').trim();
+    const category = String(req.query.category || '').trim().toUpperCase();
+    const startDate = String(req.query.startDate || '').trim();
+    const endDate = String(req.query.endDate || '').trim();
+    const search = String(req.query.search || '').trim().toLowerCase();
+
+    const scopedWarehouseId = !hasGlobalWarehouseAccess(user)
+      ? user.assignedWarehouseId || '__none__'
+      : warehouseIdParam && warehouseIdParam !== 'ALL'
+      ? warehouseIdParam
+      : '';
+
+    const startMs = startDate ? new Date(startDate).getTime() : 0;
+    const endMs = endDate ? new Date(`${endDate}T23:59:59.999Z`).getTime() : Infinity;
+
+    const [rawLogs, warehouses, products, stockTransactions, stockTransfers, stockAdjustments, stockCounts, users] =
+      await Promise.all([
+        db.find(
+          'auditLogs',
+          scopedWarehouseId ? { warehouseId: scopedWarehouseId } : {},
+          { sort: { createdAt: -1 }, limit: 2000 }
+        ),
+        db.find('warehouses', {}),
+        db.find('products', {}),
+        db.find('stockTransactions', {}),
+        db.find('stockTransfers', {}),
+        db.find('stockAdjustments', {}),
+        db.find('stockCounts', {}),
+        db.find('users', {}),
+      ]);
+
+    const whMap = new Map(warehouses.map((w) => [String(w._id), w]));
+    const prodMap = new Map(products.map((p) => [String(p._id), p]));
+    const txMap = new Map(stockTransactions.map((t) => [String(t._id), t]));
+    const transferMap = new Map(stockTransfers.map((tr) => [String(tr._id), tr]));
+    const adjMap = new Map(stockAdjustments.map((a) => [String(a._id), a]));
+    const countMap = new Map(stockCounts.map((sc) => [String(sc._id), sc]));
+    const userMap = new Map(users.map((u) => [String(u._id), u]));
+
+    const enrichedAll = rawLogs.map((log) => {
+      const wh = log.warehouseId ? whMap.get(String(log.warehouseId)) : null;
+      let referenceNumber = '';
+      let stockTransaction: any = null;
+
+      if (log.entityType === 'StockTransaction' && log.entityId) {
+        const tx = txMap.get(String(log.entityId));
+        if (tx) {
+          const prod = prodMap.get(String(tx.productId));
+          const performedBy = userMap.get(String(tx.performedByUserId));
+          const confirmedBy = tx.confirmedByUserId ? userMap.get(String(tx.confirmedByUserId)) : null;
+          referenceNumber = tx.transactionNumber || '';
+          stockTransaction = {
+            transactionNumber: tx.transactionNumber || '',
+            movementType: tx.movementType || '',
+            direction: tx.direction || '',
+            quantity: Number(tx.quantity || 0),
+            unit: tx.unit || prod?.unit || '',
+            productName: prod?.name || '',
+            productSku: prod?.sku || '',
+            status: tx.status || '',
+            performedByName: performedBy?.fullName || log.userName || '',
+            confirmedByName: confirmedBy?.fullName || '',
+            transactionDate: tx.transactionDate || tx.createdAt || log.createdAt,
+            totalAmount: user.permissions.viewValuation ? Number(tx.totalAmount || 0) : null,
+          };
+        }
+      } else if (log.entityType === 'StockTransfer' && log.entityId) {
+        const tr = transferMap.get(String(log.entityId));
+        if (tr) referenceNumber = tr.transferNumber || '';
+      } else if (log.entityType === 'StockAdjustment' && log.entityId) {
+        const adj = adjMap.get(String(log.entityId));
+        if (adj) referenceNumber = adj.adjustmentNumber || '';
+      } else if (log.entityType === 'StockCount' && log.entityId) {
+        const sc = countMap.get(String(log.entityId));
+        if (sc) referenceNumber = sc.countNumber || '';
+      }
+
+      return {
+        ...log,
+        warehouseName: wh?.name || '',
+        warehouseCode: wh?.code || '',
+        referenceNumber,
+        stockTransaction,
+      };
+    });
+
+    const filtered = enrichedAll.filter((log) => {
+      if (category && category !== 'ALL') {
+        const allowed = ACTIVITY_CATEGORY_ENTITIES[category];
+        if (allowed && !allowed.includes(log.entityType)) return false;
+      }
+      if (entityType && entityType !== 'ALL' && log.entityType !== entityType) return false;
+      if (action && action !== 'ALL' && log.action !== action) return false;
+      if (actorUserId && actorUserId !== 'ALL' && String(log.userId) !== actorUserId) return false;
+
+      const createdMs = new Date(log.createdAt).getTime();
+      if (!Number.isNaN(createdMs) && (createdMs < startMs || createdMs > endMs)) return false;
+
+      if (search) {
+        const haystack = [
+          log.userName,
+          log.userRole,
+          log.action,
+          log.entityType,
+          log.entityId,
+          log.details,
+          log.warehouseName,
+          log.referenceNumber,
+          log.stockTransaction?.productName,
+          log.stockTransaction?.productSku,
+          log.stockTransaction?.transactionNumber,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(search)) return false;
+      }
+
+      return true;
+    });
+
+    const actorSet = new Map<string, { id: string; fullName: string; role: string }>();
+    const actionSet = new Set<string>();
+    const entitySet = new Set<string>();
+
+    for (const log of enrichedAll) {
+      if (log.userId) {
+        actorSet.set(String(log.userId), {
+          id: String(log.userId),
+          fullName: log.userName || 'Unknown',
+          role: log.userRole || '',
+        });
+      }
+      if (log.action) actionSet.add(log.action);
+      if (log.entityType) entitySet.add(log.entityType);
     }
 
-    const logs = await db.find('auditLogs', query, { sort: { createdAt: -1 }, limit: 200 });
-    res.json({ data: logs });
+    const summary = {
+      totalCount: filtered.length,
+      stockTxCount: filtered.filter((l) => l.entityType === 'StockTransaction').length,
+      transferAndAdjCount: filtered.filter((l) =>
+        ['StockTransfer', 'StockAdjustment', 'StockCount'].includes(l.entityType)
+      ).length,
+      authAndAdminCount: filtered.filter((l) =>
+        ['User', 'Employee', 'CompanySetting'].includes(l.entityType)
+      ).length,
+    };
+
+    const visibleWarehouses = hasGlobalWarehouseAccess(user)
+      ? warehouses.map((w) => ({ _id: String(w._id), name: w.name, code: w.code }))
+      : warehouses
+          .filter((w) => String(w._id) === String(user.assignedWarehouseId))
+          .map((w) => ({ _id: String(w._id), name: w.name, code: w.code }));
+
+    res.json({
+      data: filtered,
+      summary,
+      facets: {
+        users: Array.from(actorSet.values()).sort((a, b) => a.fullName.localeCompare(b.fullName)),
+        warehouses: visibleWarehouses,
+        actions: Array.from(actionSet).sort(),
+        entityTypes: Array.from(entitySet).sort(),
+      },
+    });
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Failed to fetch audit logs' });
   }

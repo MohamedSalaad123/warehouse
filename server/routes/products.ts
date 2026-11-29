@@ -112,24 +112,32 @@ router.get('/:id', async (req: AuthenticatedRequest, res) => {
       return;
     }
 
-    const [categories, warehouses, inventories, transactions] = await Promise.all([
+    const [categories, warehouses, inventories, transactions, suppliers, users] = await Promise.all([
       db.find('categories', {}),
       db.find('warehouses', {}),
       db.find('inventories', { productId: id }),
-      db.find('stockTransactions', { productId: id }, { sort: { transactionDate: -1 }, limit: 100 }),
+      db.find('stockTransactions', { productId: id }, { sort: { transactionDate: -1, createdAt: -1 } }),
+      db.find('suppliers', {}),
+      db.find('users', {}),
     ]);
 
     const cat = categories.find((c) => String(c._id) === String(product.categoryId));
     const whMap = new Map(warehouses.map((w) => [String(w._id), w]));
+    const supMap = new Map(suppliers.map((s) => [String(s._id), s.companyName || s.name]));
+    const userMap = new Map(users.map((u) => [String(u._id), u.fullName]));
+    const minLevel = Number(product.minimumStockLevel || 0);
 
     const visibleInv = inventories
       .filter((i) => hasGlobalWarehouseAccess(user) || String(i.warehouseId) === String(user.assignedWarehouseId))
       .map((i) => {
         const wh = whMap.get(String(i.warehouseId));
+        const qty = Number(i.availableQuantity || 0);
+        const stockStatus = qty <= 0 ? 'OUT_OF_STOCK' : qty <= minLevel ? 'LOW_STOCK' : 'IN_STOCK';
         return {
           ...i,
           warehouseName: wh?.name || 'Unknown',
           warehouseCode: wh?.code || '',
+          stockStatus,
           totalValue: user.permissions.viewValuation ? i.totalValue : null,
           averageCost: user.permissions.viewValuation ? i.averageCost : null,
         };
@@ -142,11 +150,57 @@ router.get('/:id', async (req: AuthenticatedRequest, res) => {
         return {
           ...t,
           warehouseName: wh?.name || 'Unknown',
+          warehouseCode: wh?.code || '',
+          supplierName: t.supplierId ? supMap.get(String(t.supplierId)) || '' : '',
+          performedByName: userMap.get(String(t.performedByUserId)) || '',
+          confirmedByName: t.confirmedByUserId ? userMap.get(String(t.confirmedByUserId)) || '' : '',
+          unitPrice: user.permissions.viewValuation ? t.unitPrice : null,
+          totalAmount: user.permissions.viewValuation ? t.totalAmount : null,
         };
       });
 
     const totalQuantity = visibleInv.reduce((sum, i) => sum + Number(i.availableQuantity || 0), 0);
     const totalValuation = visibleInv.reduce((sum, i) => sum + Number(i.totalValue || 0), 0);
+
+    let stockInOnly = 0;
+    let stockOutOnly = 0;
+    let transferIn = 0;
+    let transferOut = 0;
+    let adjustmentIn = 0;
+    let adjustmentOut = 0;
+    let draftCount = 0;
+
+    for (const tx of visibleTx) {
+      if (tx.status === 'DRAFT') {
+        draftCount += 1;
+        continue;
+      }
+      if (tx.status !== 'CONFIRMED') continue;
+
+      const qIn = Number(tx.quantityIn || 0);
+      const qOut = Number(tx.quantityOut || 0);
+      if (tx.movementType === 'STOCK_IN' || tx.movementType === 'OPENING_BALANCE') {
+        stockInOnly += qIn || Number(tx.quantity || 0);
+      } else if (tx.movementType === 'STOCK_OUT') {
+        stockOutOnly += qOut || Number(tx.quantity || 0);
+      } else if (tx.movementType === 'TRANSFER_IN') {
+        transferIn += qIn;
+      } else if (tx.movementType === 'TRANSFER_OUT') {
+        transferOut += qOut;
+      } else if (tx.movementType === 'ADJUSTMENT_IN') {
+        adjustmentIn += qIn;
+      } else if (tx.movementType === 'ADJUSTMENT_OUT') {
+        adjustmentOut += qOut;
+      } else if (tx.movementType === 'DAMAGED_STOCK') {
+        // Transfer receipt damage logs damaged qty without altering dest inventory; only ADJ damage deducted inventory
+        if (String(tx.referenceNumber || '').startsWith('ADJ')) {
+          adjustmentOut += qOut;
+        }
+      }
+    }
+
+    const totalIn = stockInOnly + transferIn + adjustmentIn;
+    const totalOut = stockOutOnly + transferOut + adjustmentOut;
 
     res.json({
       product: {
@@ -157,6 +211,19 @@ router.get('/:id', async (req: AuthenticatedRequest, res) => {
       },
       warehouseStock: visibleInv,
       history: visibleTx,
+      summary: {
+        totalIn,
+        totalOut,
+        stockInOnly,
+        stockOutOnly,
+        transferIn,
+        transferOut,
+        adjustmentIn,
+        adjustmentOut,
+        remainingQuantity: totalQuantity,
+        transactionCount: visibleTx.length,
+        draftCount,
+      },
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Failed to fetch product details' });

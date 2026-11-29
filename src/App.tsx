@@ -6,6 +6,7 @@ import { useTheme } from './hooks/useTheme';
 import { apiRequest, setAuthToken } from './lib/api';
 import type { AuthUser, CompanySettings, LanguageCode, NotificationItem } from './types/wms';
 import { AdjustmentsView, StockCountView } from './views/AdjustmentsAndCountView';
+import { ActivityLogView } from './views/ActivityLogView';
 import { DashboardView } from './views/DashboardView';
 import { InventoryView } from './views/InventoryView';
 import { NotificationsView } from './views/NotificationsView';
@@ -26,6 +27,7 @@ export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [settings, setSettings] = useState<CompanySettings | null>(null);
   const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [focusedProductId, setFocusedProductId] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -136,6 +138,10 @@ export default function App() {
         unreadNotifications={unreadCount}
         notifications={notifications}
         onNavigate={setActiveNav}
+        onOpenProduct={(productId) => {
+          setFocusedProductId(productId);
+          setActiveNav('products');
+        }}
         onChangeLang={setLang}
         onToggleTheme={toggleTheme}
         onLogout={handleLogout}
@@ -155,9 +161,26 @@ export default function App() {
           <WarehousesView user={user} lang={lang} dateFormat={dateFormat} onToast={pushToast} />
         )}
         {activeNav === 'products' && (
-          <ProductsView user={user} lang={lang} dateFormat={dateFormat} onToast={pushToast} />
+          <ProductsView
+            user={user}
+            lang={lang}
+            dateFormat={dateFormat}
+            initialProductId={focusedProductId}
+            onClearInitialProduct={() => setFocusedProductId(null)}
+            onToast={pushToast}
+          />
         )}
-        {activeNav === 'inventory' && <InventoryView user={user} lang={lang} onToast={pushToast} />}
+        {activeNav === 'inventory' && (
+          <InventoryView
+            user={user}
+            lang={lang}
+            onOpenProduct={(productId) => {
+              setFocusedProductId(productId);
+              setActiveNav('products');
+            }}
+            onToast={pushToast}
+          />
+        )}
         {activeNav === 'stock-in' && (
           <StockInOutView
             mode="IN"
@@ -193,6 +216,9 @@ export default function App() {
         {activeNav === 'employees' && <EmployeesView user={user} lang={lang} onToast={pushToast} />}
         {activeNav === 'reports' && (
           <ReportsView user={user} lang={lang} dateFormat={dateFormat} onToast={pushToast} />
+        )}
+        {activeNav === 'activity-log' && (
+          <ActivityLogView user={user} lang={lang} dateFormat={dateFormat} onToast={pushToast} />
         )}
         {activeNav === 'notifications' && (
           <NotificationsView
