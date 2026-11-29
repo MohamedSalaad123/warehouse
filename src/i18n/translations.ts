@@ -35,6 +35,8 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     changePassword: 'Beddel Furaha Sirta',
     currentPassword: 'Furaha Hadda Jira',
     newPassword: 'Furaha Cusub',
+    showPassword: 'Arag furaha sirta',
+    hidePassword: 'Qari furaha sirta',
     // Common actions & labels
     search: 'Raadi...',
     globalSearchPlaceholder: 'Raadi bakhaar, alaab, SKU, ama rasiid...',
@@ -259,6 +261,8 @@ export const TRANSLATIONS: Record<LanguageCode, Record<string, string>> = {
     changePassword: 'Change Password',
     currentPassword: 'Current Password',
     newPassword: 'New Password',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
     // Common
     search: 'Search...',
     globalSearchPlaceholder: 'Search warehouses, products, SKUs, or transactions...',

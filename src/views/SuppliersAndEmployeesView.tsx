@@ -11,6 +11,7 @@ import type {
   Warehouse,
 } from '../types/wms';
 import { EmptyState, Modal, PaginationBar, StatusLabel, TableSkeleton } from '../components/ui/Common';
+import { PasswordInput } from '../components/ui/PasswordInput';
 
 export function SuppliersView({
   user,
@@ -673,13 +674,14 @@ export function EmployeesView({
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 {editing ? 'Reset Password (optional)' : `${t(lang, 'password')} *`}
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 required={!editing}
                 minLength={6}
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
                 placeholder="••••••"
+                showLabel={t(lang, 'showPassword')}
+                hideLabel={t(lang, 'hidePassword')}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
               />
             </div>

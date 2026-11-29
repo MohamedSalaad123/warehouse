@@ -5,6 +5,7 @@ import { t } from '../i18n/translations';
 import { apiRequest, setAuthToken } from '../lib/api';
 import type { AuthUser, LanguageCode } from '../types/wms';
 import { ThemeToggle } from './ThemeToggle';
+import { PasswordInput } from './ui/PasswordInput';
 
 interface AuthScreenProps {
   initialized: boolean;
@@ -237,13 +238,14 @@ export function AuthScreen({
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {t(lang, 'password')}
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     required
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••"
+                    showLabel={t(lang, 'showPassword')}
+                    hideLabel={t(lang, 'hidePassword')}
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E4E79]/30 focus:border-[#1E4E79]"
                   />
                 </div>
@@ -267,12 +269,13 @@ export function AuthScreen({
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     {t(lang, 'password')}
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••"
+                    showLabel={t(lang, 'showPassword')}
+                    hideLabel={t(lang, 'hidePassword')}
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#1E4E79]/30 focus:border-[#1E4E79]"
                   />
                 </div>

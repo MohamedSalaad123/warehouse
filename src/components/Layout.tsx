@@ -30,6 +30,7 @@ import { OfflineIndicator } from './OfflineIndicator';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeToggle } from './ThemeToggle';
 import { Modal } from './ui/Common';
+import { PasswordInput } from './ui/PasswordInput';
 
 export type NavSection =
   | 'dashboard'
@@ -563,11 +564,12 @@ export function Layout({
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               {t(lang, 'currentPassword')}
             </label>
-            <input
-              type="password"
+            <PasswordInput
               required
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
+              showLabel={t(lang, 'showPassword')}
+              hideLabel={t(lang, 'hidePassword')}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
             />
           </div>
@@ -575,12 +577,13 @@ export function Layout({
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               {t(lang, 'newPassword')}
             </label>
-            <input
-              type="password"
+            <PasswordInput
               required
               minLength={6}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
+              showLabel={t(lang, 'showPassword')}
+              hideLabel={t(lang, 'hidePassword')}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
             />
           </div>
