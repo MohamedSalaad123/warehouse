@@ -29,6 +29,10 @@
   .print-only {
     display: block !important;
   }
+  .page-break-after-always {
+    break-after: page;
+    page-break-after: always;
+  }
   body {
     background: #ffffff !important;
   }

@@ -163,6 +163,36 @@ router.get('/:id', async (req: AuthenticatedRequest, res) => {
   }
 });
 
+function sanitizeImageUrl(raw: unknown): string {
+  if (raw === undefined || raw === null) return '';
+  const value = String(raw).trim();
+  if (!value) return '';
+
+  // Allow safe raster image data URLs (up to ~1.5 MB)
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value)) {
+    if (value.length > 2_000_000) {
+      throw new Error('Product image is too large (max 1.5 MB)');
+    }
+    return value;
+  }
+
+  // Allow root-relative asset paths or http(s) URLs
+  if (value.startsWith('/') && !value.startsWith('//')) {
+    return value;
+  }
+
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return value;
+    }
+  } catch {
+    // invalid URL
+  }
+
+  throw new Error('Invalid product image URL or format');
+}
+
 router.post('/', requirePermission('manageProducts'), async (req: AuthenticatedRequest, res) => {
   try {
     const {
@@ -185,6 +215,8 @@ router.post('/', requirePermission('manageProducts'), async (req: AuthenticatedR
       return;
     }
 
+    const safeImageUrl = sanitizeImageUrl(imageUrl);
+
     const created = await db.insert('products', {
       name: String(name).trim(),
       sku: String(sku).trim().toUpperCase(),
@@ -195,7 +227,7 @@ router.post('/', requirePermission('manageProducts'), async (req: AuthenticatedR
       purchasePrice: Math.max(0, Number(purchasePrice || 0)),
       sellingPrice: Math.max(0, Number(sellingPrice || 0)),
       minimumStockLevel: Math.max(0, Number(minimumStockLevel ?? 10)),
-      imageUrl: String(imageUrl || '').trim(),
+      imageUrl: safeImageUrl,
       description: String(description || '').trim(),
       status: status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
     });
@@ -224,6 +256,9 @@ router.put('/:id', requirePermission('manageProducts'), async (req: Authenticate
     }
 
     const body = req.body;
+    const safeImageUrl =
+      body.imageUrl !== undefined ? sanitizeImageUrl(body.imageUrl) : existing.imageUrl;
+
     const updated = await db.updateById('products', id, {
       name: body.name !== undefined ? String(body.name).trim() : existing.name,
       sku: body.sku !== undefined ? String(body.sku).trim().toUpperCase() : existing.sku,
@@ -239,7 +274,7 @@ router.put('/:id', requirePermission('manageProducts'), async (req: Authenticate
         body.minimumStockLevel !== undefined
           ? Math.max(0, Number(body.minimumStockLevel))
           : existing.minimumStockLevel,
-      imageUrl: body.imageUrl !== undefined ? String(body.imageUrl).trim() : existing.imageUrl,
+      imageUrl: safeImageUrl,
       description: body.description !== undefined ? String(body.description).trim() : existing.description,
       status: body.status === 'INACTIVE' || body.status === 'ACTIVE' ? body.status : existing.status,
     });

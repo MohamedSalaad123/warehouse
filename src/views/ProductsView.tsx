@@ -1,11 +1,102 @@
-import { Edit2, Eye, FolderPlus, Plus, Search } from 'lucide-react';
+import { Edit2, Eye, FolderPlus, Package, Plus, Printer, Search, Upload, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { t } from '../i18n/translations';
 import { apiRequest, formatCurrency, formatDate, formatNumber } from '../lib/api';
 import type { AuthUser, Category, LanguageCode, Product } from '../types/wms';
+import { ProductLabelModal } from '../components/ProductLabelModal';
 import { EmptyState, Modal, PaginationBar, StatusLabel, TableSkeleton } from '../components/ui/Common';
 
 const STANDARD_UNITS = ['Piece', 'Box', 'Carton', 'Meter', 'Kilogram', 'Liter', 'Bag', 'Roll'];
+
+function ProductThumbnail({
+  src,
+  alt,
+  size = 'sm',
+}: {
+  src?: string;
+  alt: string;
+  size?: 'sm' | 'md' | 'lg';
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const sizeClass =
+    size === 'lg' ? 'w-20 h-20 sm:w-24 sm:h-24' : size === 'md' ? 'w-16 h-16' : 'w-10 h-10';
+  const iconClass = size === 'lg' ? 'w-8 h-8' : size === 'md' ? 'w-6 h-6' : 'w-4 h-4';
+
+  return (
+    <div
+      className={`${sizeClass} rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0`}
+    >
+      {src && !failed ? (
+        <img
+          src={src}
+          alt={alt}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <Package className={`${iconClass} text-slate-400`} />
+      )}
+    </div>
+  );
+}
+
+async function optimizeImageFileToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please select a valid image file (PNG, JPG, WebP, or GIF)');
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    throw new Error('Image file must be smaller than 8 MB');
+  }
+
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 640;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          reject(new Error('Could not process image'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const targetMime =
+          file.type === 'image/png' ? 'image/png' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
+        const dataUrl = canvas.toDataURL(targetMime, 0.84);
+        URL.revokeObjectURL(objectUrl);
+        resolve(dataUrl);
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Could not load selected image'));
+    };
+    img.src = objectUrl;
+  });
+}
 
 export function ProductsView({
   user,
@@ -50,6 +141,7 @@ export function ProductsView({
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailData, setDetailData] = useState<any>(null);
+  const [labelOpen, setLabelOpen] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -161,12 +253,25 @@ export function ProductsView({
     }
   };
 
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await optimizeImageFileToDataUrl(file);
+      setForm((prev) => ({ ...prev, imageUrl: dataUrl }));
+    } catch (err: any) {
+      onToast('error', err?.message || 'Failed to read image file');
+    }
+  };
+
   const pageSize = 10;
   const paged = products.slice((page - 1) * pageSize, page * pageSize);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <>
+      <div className={labelOpen ? 'space-y-6 no-print' : 'space-y-6'}>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900">{t(lang, 'navProducts')}</h1>
           <p className="text-sm text-slate-500 mt-0.5">
@@ -261,7 +366,15 @@ export function ProductsView({
               <tbody className="divide-y divide-slate-100">
                 {paged.map((p) => (
                   <tr key={p._id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium text-slate-900">{p.name}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <ProductThumbnail src={p.imageUrl} alt={p.name} size="sm" />
+                        <div className="min-w-0">
+                          <p className="font-medium text-slate-900 truncate">{p.name}</p>
+                          {p.brand && <p className="text-xs text-slate-500 truncate">{p.brand}</p>}
+                        </div>
+                      </div>
+                    </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-600">{p.sku}</td>
                     <td className="px-4 py-3 text-slate-600">{p.categoryName}</td>
                     <td className="px-4 py-3 text-slate-600">{p.unit}</td>
@@ -470,6 +583,50 @@ export function ProductsView({
           </div>
 
           <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">{t(lang, 'productImage')}</label>
+            <div className="flex items-start gap-4 p-3 border border-slate-200 rounded-md bg-slate-50/70">
+              <ProductThumbnail src={form.imageUrl} alt={form.name || 'Product'} size="md" />
+              <div className="flex-1 min-w-0 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md cursor-pointer whitespace-nowrap">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{t(lang, 'uploadImage')}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      onChange={handleImageFileChange}
+                      className="sr-only"
+                    />
+                  </label>
+                  {form.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, imageUrl: '' })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-md whitespace-nowrap"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      {t(lang, 'removeImage')}
+                    </button>
+                  )}
+                </div>
+                {form.imageUrl.startsWith('data:') ? (
+                  <p className="text-xs text-emerald-700 font-medium">
+                    {lang === 'so' ? 'Sawirka waa la diyaariyay (kaydinta diyaar u ah)' : 'Uploaded image ready to save'}
+                  </p>
+                ) : (
+                  <input
+                    type="url"
+                    value={form.imageUrl}
+                    onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
+                    placeholder={t(lang, 'imageUrlPlaceholder')}
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">{t(lang, 'description')}</label>
             <textarea
               rows={2}
@@ -537,36 +694,61 @@ export function ProductsView({
 
       {/* Product Detail Modal */}
       <Modal
-        open={detailOpen}
+        open={detailOpen && !labelOpen}
         title={detailData?.product ? `${detailData.product.name} (${detailData.product.sku})` : ''}
         onClose={() => setDetailOpen(false)}
         maxWidth="max-w-4xl"
       >
         {detailData && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pb-4 border-b border-slate-200 text-xs">
-              <div>
-                <p className="text-slate-500">{t(lang, 'category')}</p>
-                <p className="font-semibold text-slate-900 mt-0.5">{detailData.product.categoryName}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">{t(lang, 'unit')}</p>
-                <p className="font-semibold text-slate-900 mt-0.5">{detailData.product.unit}</p>
-              </div>
-              <div>
-                <p className="text-slate-500">{t(lang, 'totalStockQty')}</p>
-                <p className="font-mono font-semibold text-slate-900 mt-0.5">
-                  {formatNumber(detailData.product.globalQuantity)}
-                </p>
-              </div>
-              {user.permissions.viewValuation && (
-                <div>
-                  <p className="text-slate-500">{t(lang, 'totalValue')}</p>
-                  <p className="font-mono font-semibold text-slate-900 mt-0.5">
-                    {formatCurrency(detailData.product.globalValue)}
-                  </p>
+            <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
+              <div className="flex items-start gap-4 flex-1 min-w-[260px]">
+                <ProductThumbnail src={detailData.product.imageUrl} alt={detailData.product.name} size="lg" />
+                <div className="flex-1 space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+                    <div>
+                      <p className="text-slate-500">{t(lang, 'category')}</p>
+                      <p className="font-semibold text-slate-900 mt-0.5">{detailData.product.categoryName}</p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">{t(lang, 'unit')}</p>
+                      <p className="font-semibold text-slate-900 mt-0.5">{detailData.product.unit}</p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">{t(lang, 'barcode')}</p>
+                      <p className="font-mono font-semibold text-slate-900 mt-0.5">
+                        {detailData.product.barcode || detailData.product.sku}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-slate-500">{t(lang, 'totalStockQty')}</p>
+                      <p className="font-mono font-semibold text-slate-900 mt-0.5">
+                        {formatNumber(detailData.product.globalQuantity)}
+                      </p>
+                    </div>
+                    {user.permissions.viewValuation && (
+                      <div>
+                        <p className="text-slate-500">{t(lang, 'totalValue')}</p>
+                        <p className="font-mono font-semibold text-slate-900 mt-0.5">
+                          {formatCurrency(detailData.product.globalValue)}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                  {detailData.product.description && (
+                    <p className="text-xs text-slate-600 leading-relaxed">{detailData.product.description}</p>
+                  )}
                 </div>
-              )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setLabelOpen(true)}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-[#1E4E79] hover:bg-[#163A5C] rounded-md whitespace-nowrap shrink-0"
+              >
+                <Printer className="w-4 h-4" />
+                {t(lang, 'printBarcodeLabels')}
+              </button>
             </div>
 
             <div>
@@ -643,6 +825,18 @@ export function ProductsView({
           </div>
         )}
       </Modal>
-    </div>
+      </div>
+
+      {detailData?.product && (
+        <ProductLabelModal
+          open={labelOpen}
+          onClose={() => setLabelOpen(false)}
+          product={detailData.product}
+          warehouseStock={detailData.warehouseStock || []}
+          lang={lang}
+          onToast={onToast}
+        />
+      )}
+    </>
   );
 }
