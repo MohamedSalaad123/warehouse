@@ -103,6 +103,7 @@ export function ProductsView({
   user,
   lang,
   dateFormat,
+  companyName,
   initialProductId,
   onClearInitialProduct,
   onToast,
@@ -110,6 +111,7 @@ export function ProductsView({
   user: AuthUser;
   lang: LanguageCode;
   dateFormat: 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY';
+  companyName?: string;
   initialProductId?: string | null;
   onClearInitialProduct?: () => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -296,6 +298,7 @@ export function ProductsView({
             user={user}
             lang={lang}
             dateFormat={dateFormat}
+            companyName={companyName}
             refreshing={detailRefreshing}
             onBack={() => {
               setDetailOpen(false);

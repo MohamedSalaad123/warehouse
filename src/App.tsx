@@ -165,6 +165,7 @@ export default function App() {
             user={user}
             lang={lang}
             dateFormat={dateFormat}
+            companyName={companyName}
             initialProductId={focusedProductId}
             onClearInitialProduct={() => setFocusedProductId(null)}
             onToast={pushToast}
@@ -174,6 +175,7 @@ export default function App() {
           <InventoryView
             user={user}
             lang={lang}
+            companyName={companyName}
             onOpenProduct={(productId) => {
               setFocusedProductId(productId);
               setActiveNav('products');
@@ -215,7 +217,13 @@ export default function App() {
         )}
         {activeNav === 'employees' && <EmployeesView user={user} lang={lang} onToast={pushToast} />}
         {activeNav === 'reports' && (
-          <ReportsView user={user} lang={lang} dateFormat={dateFormat} onToast={pushToast} />
+          <ReportsView
+            user={user}
+            lang={lang}
+            dateFormat={dateFormat}
+            companyName={companyName}
+            onToast={pushToast}
+          />
         )}
         {activeNav === 'activity-log' && (
           <ActivityLogView user={user} lang={lang} dateFormat={dateFormat} onToast={pushToast} />

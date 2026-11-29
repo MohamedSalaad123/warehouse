@@ -28,76 +28,160 @@ async function getOrCreateInventory(
   return inv;
 }
 
+export async function confirmStockInWithTxDb(
+  txDb: DbContext,
+  txId: string,
+  user: AuthUser,
+  ipAddress?: string
+) {
+  const tx = await txDb.findById('stockTransactions', txId);
+  if (!tx) throw new Error('Stock In transaction not found');
+  if (tx.movementType !== 'STOCK_IN') throw new Error('Invalid transaction type');
+  if (tx.status === 'CONFIRMED') throw new Error('Transaction is already confirmed');
+  if (tx.status === 'CANCELLED') throw new Error('Cancelled transactions cannot be confirmed');
+
+  const warehouse = await txDb.findById('warehouses', tx.warehouseId);
+  if (!warehouse) throw new Error('Warehouse not found');
+  const product = await txDb.findById('products', tx.productId);
+  if (!product) throw new Error('Product not found');
+
+  const qtyIn = Number(tx.quantity);
+  if (qtyIn <= 0) throw new Error('Quantity must be greater than zero');
+  const unitPrice = Number(tx.unitPrice);
+  if (unitPrice < 0) throw new Error('Purchase price cannot be negative');
+
+  const inv = await getOrCreateInventory(txDb, tx.productId, tx.warehouseId, product.purchasePrice);
+  const prevQty = Number(inv.availableQuantity || 0);
+  const prevAvg = Number(inv.averageCost || product.purchasePrice || 0);
+  const newQty = prevQty + qtyIn;
+
+  // Moving Weighted Average Cost calculation
+  const newAvgCost =
+    newQty > 0 ? Number((((prevQty * prevAvg) + (qtyIn * unitPrice)) / newQty).toFixed(4)) : unitPrice;
+  const newTotalValue = Number((newQty * newAvgCost).toFixed(2));
+
+  await txDb.updateById('inventories', inv._id, {
+    availableQuantity: newQty,
+    averageCost: newAvgCost,
+    totalValue: newTotalValue,
+    lastUpdated: new Date().toISOString(),
+  });
+
+  const updatedTx = await txDb.updateById('stockTransactions', tx._id, {
+    status: 'CONFIRMED',
+    previousQuantity: prevQty,
+    quantityIn: qtyIn,
+    quantityOut: 0,
+    newQuantity: newQty,
+    totalAmount: Number((qtyIn * unitPrice).toFixed(2)),
+    confirmedByUserId: user.id,
+    transactionDate: new Date().toISOString(),
+  });
+
+  await emitNotification(txDb, {
+    type: 'STOCK_IN',
+    title: `Stock In Confirmed: ${tx.transactionNumber}`,
+    message: `Received ${qtyIn} ${tx.unit} of ${product.name} into ${warehouse.name}.`,
+    warehouseId: warehouse._id,
+    targetRoles: ['SUPER_ADMIN', 'GENERAL_MANAGER', 'WAREHOUSE_MANAGER', 'ACCOUNTANT'],
+    relatedId: tx._id,
+  });
+
+  await recordAuditLog(txDb, user, {
+    action: 'CONFIRM_STOCK_IN',
+    entityType: 'StockTransaction',
+    entityId: tx._id,
+    warehouseId: warehouse._id,
+    details: `Confirmed Stock In ${tx.transactionNumber}: +${qtyIn} ${product.name} (${product.sku}) at ${warehouse.name}. New qty: ${newQty}, MWAC: $${newAvgCost}`,
+    ipAddress,
+  });
+
+  return updatedTx;
+}
+
 export async function confirmStockInTransaction(
   txId: string,
   user: AuthUser,
   ipAddress?: string
 ) {
-  return withTransaction(async (txDb) => {
-    const tx = await txDb.findById('stockTransactions', txId);
-    if (!tx) throw new Error('Stock In transaction not found');
-    if (tx.movementType !== 'STOCK_IN') throw new Error('Invalid transaction type');
-    if (tx.status === 'CONFIRMED') throw new Error('Transaction is already confirmed');
-    if (tx.status === 'CANCELLED') throw new Error('Cancelled transactions cannot be confirmed');
+  return withTransaction((txDb) => confirmStockInWithTxDb(txDb, txId, user, ipAddress));
+}
 
-    const warehouse = await txDb.findById('warehouses', tx.warehouseId);
-    if (!warehouse) throw new Error('Warehouse not found');
-    const product = await txDb.findById('products', tx.productId);
-    if (!product) throw new Error('Product not found');
+export async function confirmStockOutWithTxDb(
+  txDb: DbContext,
+  txId: string,
+  user: AuthUser,
+  ipAddress?: string
+) {
+  const tx = await txDb.findById('stockTransactions', txId);
+  if (!tx) throw new Error('Stock Out transaction not found');
+  if (tx.movementType !== 'STOCK_OUT') throw new Error('Invalid transaction type');
+  if (tx.status === 'CONFIRMED') throw new Error('Transaction is already confirmed');
+  if (tx.status === 'CANCELLED') throw new Error('Cancelled transactions cannot be confirmed');
 
-    const qtyIn = Number(tx.quantity);
-    if (qtyIn <= 0) throw new Error('Quantity must be greater than zero');
-    const unitPrice = Number(tx.unitPrice);
-    if (unitPrice < 0) throw new Error('Purchase price cannot be negative');
+  const warehouse = await txDb.findById('warehouses', tx.warehouseId);
+  if (!warehouse) throw new Error('Warehouse not found');
+  const product = await txDb.findById('products', tx.productId);
+  if (!product) throw new Error('Product not found');
 
-    const inv = await getOrCreateInventory(txDb, tx.productId, tx.warehouseId, product.purchasePrice);
-    const prevQty = Number(inv.availableQuantity || 0);
-    const prevAvg = Number(inv.averageCost || product.purchasePrice || 0);
-    const newQty = prevQty + qtyIn;
+  const qtyOut = Number(tx.quantity);
+  if (qtyOut <= 0) throw new Error('Requested quantity must be greater than zero');
 
-    // Moving Weighted Average Cost calculation
-    const newAvgCost =
-      newQty > 0 ? Number((((prevQty * prevAvg) + (qtyIn * unitPrice)) / newQty).toFixed(4)) : unitPrice;
-    const newTotalValue = Number((newQty * newAvgCost).toFixed(2));
-
-    await txDb.updateById('inventories', inv._id, {
-      availableQuantity: newQty,
-      averageCost: newAvgCost,
-      totalValue: newTotalValue,
-      lastUpdated: new Date().toISOString(),
-    });
-
-    const updatedTx = await txDb.updateById('stockTransactions', tx._id, {
-      status: 'CONFIRMED',
-      previousQuantity: prevQty,
-      quantityIn: qtyIn,
-      quantityOut: 0,
-      newQuantity: newQty,
-      totalAmount: Number((qtyIn * unitPrice).toFixed(2)),
-      confirmedByUserId: user.id,
-      transactionDate: new Date().toISOString(),
-    });
-
-    await emitNotification(txDb, {
-      type: 'STOCK_IN',
-      title: `Stock In Confirmed: ${tx.transactionNumber}`,
-      message: `Received ${qtyIn} ${tx.unit} of ${product.name} into ${warehouse.name}.`,
-      warehouseId: warehouse._id,
-      targetRoles: ['SUPER_ADMIN', 'GENERAL_MANAGER', 'WAREHOUSE_MANAGER', 'ACCOUNTANT'],
-      relatedId: tx._id,
-    });
-
-    await recordAuditLog(txDb, user, {
-      action: 'CONFIRM_STOCK_IN',
-      entityType: 'StockTransaction',
-      entityId: tx._id,
-      warehouseId: warehouse._id,
-      details: `Confirmed Stock In ${tx.transactionNumber}: +${qtyIn} ${product.name} (${product.sku}) at ${warehouse.name}. New qty: ${newQty}, MWAC: $${newAvgCost}`,
-      ipAddress,
-    });
-
-    return updatedTx;
+  const inv = await txDb.findOne('inventories', {
+    productId: tx.productId,
+    warehouseId: tx.warehouseId,
   });
+
+  const available = Number(inv?.availableQuantity || 0);
+  if (!inv || available < qtyOut) {
+    throw new Error(
+      `Insufficient stock in ${warehouse.name} for ${product.name}. Available: ${available} ${product.unit}, Requested: ${qtyOut} ${product.unit}. Negative inventory is not permitted.`
+    );
+  }
+
+  const newQty = available - qtyOut;
+  const avgCost = Number(inv.averageCost || product.purchasePrice || 0);
+  const newTotalValue = Number((newQty * avgCost).toFixed(2));
+
+  await txDb.updateById('inventories', inv._id, {
+    availableQuantity: newQty,
+    totalValue: newTotalValue,
+    lastUpdated: new Date().toISOString(),
+  });
+
+  const updatedTx = await txDb.updateById('stockTransactions', tx._id, {
+    status: 'CONFIRMED',
+    previousQuantity: available,
+    quantityIn: 0,
+    quantityOut: qtyOut,
+    newQuantity: newQty,
+    unitPrice: avgCost,
+    totalAmount: Number((qtyOut * avgCost).toFixed(2)),
+    confirmedByUserId: user.id,
+    transactionDate: new Date().toISOString(),
+  });
+
+  await emitNotification(txDb, {
+    type: 'STOCK_OUT',
+    title: `Stock Out Confirmed: ${tx.transactionNumber}`,
+    message: `Issued ${qtyOut} ${tx.unit} of ${product.name} from ${warehouse.name} to ${tx.destinationCustomer || 'Customer'}.`,
+    warehouseId: warehouse._id,
+    targetRoles: ['SUPER_ADMIN', 'GENERAL_MANAGER', 'WAREHOUSE_MANAGER', 'ACCOUNTANT'],
+    relatedId: tx._id,
+  });
+
+  await checkAndEmitStockAlerts(txDb, warehouse._id, warehouse.name, product, newQty);
+
+  await recordAuditLog(txDb, user, {
+    action: 'CONFIRM_STOCK_OUT',
+    entityType: 'StockTransaction',
+    entityId: tx._id,
+    warehouseId: warehouse._id,
+    details: `Confirmed Stock Out ${tx.transactionNumber}: -${qtyOut} ${product.name} (${product.sku}) from ${warehouse.name}. Remaining qty: ${newQty}`,
+    ipAddress,
+  });
+
+  return updatedTx;
 }
 
 export async function confirmStockOutTransaction(
@@ -105,76 +189,242 @@ export async function confirmStockOutTransaction(
   user: AuthUser,
   ipAddress?: string
 ) {
+  return withTransaction((txDb) => confirmStockOutWithTxDb(txDb, txId, user, ipAddress));
+}
+
+export async function createStockInBatch(
+  payload: {
+    warehouseId: string;
+    supplierId?: string | null;
+    invoiceNumber?: string;
+    notes?: string;
+    attachmentName?: string;
+    confirmImmediately?: boolean;
+    items: Array<{
+      productId: string;
+      quantity: number;
+      purchasePrice?: number;
+      unit?: string;
+    }>;
+  },
+  user: AuthUser,
+  ipAddress?: string
+) {
+  const warehouseId = typeof payload.warehouseId === 'string' ? payload.warehouseId.trim() : '';
+  if (!warehouseId) throw new Error('Warehouse is required');
+  if (!Array.isArray(payload.items) || payload.items.length === 0) {
+    throw new Error('At least one product line item is required');
+  }
+  if (payload.items.length > 100) {
+    throw new Error('Batch size cannot exceed 100 product lines');
+  }
+
   return withTransaction(async (txDb) => {
-    const tx = await txDb.findById('stockTransactions', txId);
-    if (!tx) throw new Error('Stock Out transaction not found');
-    if (tx.movementType !== 'STOCK_OUT') throw new Error('Invalid transaction type');
-    if (tx.status === 'CONFIRMED') throw new Error('Transaction is already confirmed');
-    if (tx.status === 'CANCELLED') throw new Error('Cancelled transactions cannot be confirmed');
-
-    const warehouse = await txDb.findById('warehouses', tx.warehouseId);
+    const warehouse = await txDb.findById('warehouses', warehouseId);
     if (!warehouse) throw new Error('Warehouse not found');
-    const product = await txDb.findById('products', tx.productId);
-    if (!product) throw new Error('Product not found');
 
-    const qtyOut = Number(tx.quantity);
-    if (qtyOut <= 0) throw new Error('Requested quantity must be greater than zero');
-
-    const inv = await txDb.findOne('inventories', {
-      productId: tx.productId,
-      warehouseId: tx.warehouseId,
-    });
-
-    const available = Number(inv?.availableQuantity || 0);
-    if (!inv || available < qtyOut) {
-      throw new Error(
-        `Insufficient stock in ${warehouse.name}. Available: ${available}, Requested: ${qtyOut}. Negative inventory is not permitted.`
-      );
+    const supplierId = typeof payload.supplierId === 'string' && payload.supplierId.trim() ? payload.supplierId.trim() : null;
+    if (supplierId) {
+      const sup = await txDb.findById('suppliers', supplierId);
+      if (!sup) throw new Error('Supplier not found');
     }
 
-    const newQty = available - qtyOut;
-    const avgCost = Number(inv.averageCost || product.purchasePrice || 0);
-    const newTotalValue = Number((newQty * avgCost).toFixed(2));
+    const baseSeq = await generateSequenceNumber('SIN');
+    const isMulti = payload.items.length > 1;
+    const txDate = new Date().toISOString();
+    const results: any[] = [];
 
-    await txDb.updateById('inventories', inv._id, {
-      availableQuantity: newQty,
-      totalValue: newTotalValue,
-      lastUpdated: new Date().toISOString(),
-    });
+    for (let i = 0; i < payload.items.length; i++) {
+      const line = payload.items[i];
+      const productId = typeof line?.productId === 'string' ? line.productId.trim() : '';
+      const qty = Number(line?.quantity);
+      if (!productId || !Number.isFinite(qty) || qty <= 0) {
+        throw new Error(`Line ${i + 1}: Valid product and positive quantity are required`);
+      }
 
-    const updatedTx = await txDb.updateById('stockTransactions', tx._id, {
-      status: 'CONFIRMED',
-      previousQuantity: available,
-      quantityIn: 0,
-      quantityOut: qtyOut,
-      newQuantity: newQty,
-      unitPrice: avgCost,
-      totalAmount: Number((qtyOut * avgCost).toFixed(2)),
-      confirmedByUserId: user.id,
-      transactionDate: new Date().toISOString(),
-    });
+      const product = await txDb.findById('products', productId);
+      if (!product) {
+        throw new Error(`Line ${i + 1}: Product not found`);
+      }
 
-    await emitNotification(txDb, {
-      type: 'STOCK_OUT',
-      title: `Stock Out Confirmed: ${tx.transactionNumber}`,
-      message: `Issued ${qtyOut} ${tx.unit} of ${product.name} from ${warehouse.name} to ${tx.destinationCustomer || 'Customer'}.`,
-      warehouseId: warehouse._id,
-      targetRoles: ['SUPER_ADMIN', 'GENERAL_MANAGER', 'WAREHOUSE_MANAGER', 'ACCOUNTANT'],
-      relatedId: tx._id,
-    });
+      const rawPrice = line?.purchasePrice;
+      const price =
+        rawPrice !== undefined && rawPrice !== null && String(rawPrice) !== ''
+          ? Number(rawPrice)
+          : Number(product.purchasePrice || 0);
+      if (!Number.isFinite(price) || price < 0) {
+        throw new Error(`Line ${i + 1}: Purchase price cannot be negative`);
+      }
 
-    await checkAndEmitStockAlerts(txDb, warehouse._id, warehouse.name, product, newQty);
+      const txNum = isMulti ? `${baseSeq}-${String(i + 1).padStart(2, '0')}` : baseSeq;
 
-    await recordAuditLog(txDb, user, {
-      action: 'CONFIRM_STOCK_OUT',
-      entityType: 'StockTransaction',
-      entityId: tx._id,
-      warehouseId: warehouse._id,
-      details: `Confirmed Stock Out ${tx.transactionNumber}: -${qtyOut} ${product.name} (${product.sku}) from ${warehouse.name}. Remaining qty: ${newQty}`,
-      ipAddress,
-    });
+      const draft = await txDb.insert('stockTransactions', {
+        transactionNumber: txNum,
+        warehouseId,
+        productId,
+        movementType: 'STOCK_IN',
+        direction: 'IN',
+        status: 'DRAFT',
+        quantity: qty,
+        previousQuantity: 0,
+        quantityIn: 0,
+        quantityOut: 0,
+        newQuantity: 0,
+        unit: String(line.unit || product.unit),
+        unitPrice: price,
+        totalAmount: Number((qty * price).toFixed(2)),
+        supplierId,
+        invoiceNumber: String(payload.invoiceNumber || '').trim(),
+        notes: String(payload.notes || '').trim(),
+        attachmentName: String(payload.attachmentName || '').trim(),
+        performedByUserId: user.id,
+        confirmedByUserId: null,
+        transactionDate: txDate,
+      });
 
-    return updatedTx;
+      await recordAuditLog(txDb, user, {
+        action: 'CREATE_STOCK_IN_DRAFT',
+        entityType: 'StockTransaction',
+        entityId: draft._id,
+        warehouseId,
+        details: `Created Stock In draft ${txNum} (${qty} ${product.name})`,
+        ipAddress,
+      });
+
+      if (payload.confirmImmediately === true) {
+        const confirmed = await confirmStockInWithTxDb(txDb, draft._id, user, ipAddress);
+        results.push(confirmed);
+      } else {
+        results.push(draft);
+      }
+    }
+
+    return results;
+  });
+}
+
+export async function createStockOutBatch(
+  payload: {
+    warehouseId: string;
+    destinationCustomer?: string;
+    referenceNumber?: string;
+    reason?: string;
+    notes?: string;
+    confirmImmediately?: boolean;
+    items: Array<{
+      productId: string;
+      quantity: number;
+    }>;
+  },
+  user: AuthUser,
+  ipAddress?: string
+) {
+  const warehouseId = typeof payload.warehouseId === 'string' ? payload.warehouseId.trim() : '';
+  if (!warehouseId) throw new Error('Warehouse is required');
+  if (!Array.isArray(payload.items) || payload.items.length === 0) {
+    throw new Error('At least one product line item is required');
+  }
+  if (payload.items.length > 100) {
+    throw new Error('Batch size cannot exceed 100 product lines');
+  }
+
+  return withTransaction(async (txDb) => {
+    const warehouse = await txDb.findById('warehouses', warehouseId);
+    if (!warehouse) throw new Error('Warehouse not found');
+
+    // Validate all lines and cumulative requested quantities per product
+    const cumulativeByProduct = new Map<string, number>();
+    const resolvedLines: Array<{ product: any; qty: number }> = [];
+
+    for (let i = 0; i < payload.items.length; i++) {
+      const line = payload.items[i];
+      const productId = typeof line?.productId === 'string' ? line.productId.trim() : '';
+      const qty = Number(line?.quantity);
+      if (!productId || !Number.isFinite(qty) || qty <= 0) {
+        throw new Error(`Line ${i + 1}: Valid product and positive quantity are required`);
+      }
+
+      const product = await txDb.findById('products', productId);
+      if (!product) {
+        throw new Error(`Line ${i + 1}: Product not found`);
+      }
+
+      cumulativeByProduct.set(productId, (cumulativeByProduct.get(productId) || 0) + qty);
+      resolvedLines.push({ product, qty });
+    }
+
+    const invByProduct = new Map<string, any>();
+    for (const [productId, totalRequested] of cumulativeByProduct.entries()) {
+      const inv = await txDb.findOne('inventories', { warehouseId, productId });
+      const available = Number(inv?.availableQuantity || 0);
+      const sampleProduct = resolvedLines.find((l) => String(l.product._id) === productId)?.product;
+      if (!inv || available < totalRequested) {
+        throw new Error(
+          `Insufficient stock for ${sampleProduct?.name || productId} in ${warehouse.name}. Available: ${available} ${sampleProduct?.unit || ''}, Requested: ${totalRequested} ${sampleProduct?.unit || ''}.`
+        );
+      }
+      invByProduct.set(productId, inv);
+    }
+
+    const baseSeq = await generateSequenceNumber('SOUT');
+    const isMulti = resolvedLines.length > 1;
+    const txDate = new Date().toISOString();
+    const runningAvailable = new Map<string, number>(
+      Array.from(invByProduct.entries()).map(([pid, inv]) => [pid, Number(inv.availableQuantity || 0)])
+    );
+    const results: any[] = [];
+
+    for (let i = 0; i < resolvedLines.length; i++) {
+      const { product, qty } = resolvedLines[i];
+      const productId = String(product._id);
+      const inv = invByProduct.get(productId);
+      const availSnapshot = runningAvailable.get(productId) ?? 0;
+      const avgCost = Number(inv?.averageCost || product.purchasePrice || 0);
+      const txNum = isMulti ? `${baseSeq}-${String(i + 1).padStart(2, '0')}` : baseSeq;
+
+      const draft = await txDb.insert('stockTransactions', {
+        transactionNumber: txNum,
+        warehouseId,
+        productId,
+        movementType: 'STOCK_OUT',
+        direction: 'OUT',
+        status: 'DRAFT',
+        quantity: qty,
+        previousQuantity: availSnapshot,
+        quantityIn: 0,
+        quantityOut: 0,
+        newQuantity: availSnapshot,
+        unit: product.unit,
+        unitPrice: avgCost,
+        totalAmount: Number((qty * avgCost).toFixed(2)),
+        destinationCustomer: String(payload.destinationCustomer || '').trim(),
+        referenceNumber: String(payload.referenceNumber || '').trim(),
+        reason: String(payload.reason || '').trim(),
+        notes: String(payload.notes || '').trim(),
+        performedByUserId: user.id,
+        confirmedByUserId: null,
+        transactionDate: txDate,
+      });
+
+      if (payload.confirmImmediately === true) {
+        const confirmed = await confirmStockOutWithTxDb(txDb, draft._id, user, ipAddress);
+        runningAvailable.set(productId, Number(confirmed?.newQuantity ?? Math.max(0, availSnapshot - qty)));
+        results.push(confirmed);
+      } else {
+        await recordAuditLog(txDb, user, {
+          action: 'CREATE_STOCK_OUT_DRAFT',
+          entityType: 'StockTransaction',
+          entityId: draft._id,
+          warehouseId,
+          details: `Created Stock Out draft ${txNum} (${qty} ${product.name})`,
+          ipAddress,
+        });
+        runningAvailable.set(productId, Math.max(0, availSnapshot - qty));
+        results.push(draft);
+      }
+    }
+
+    return results;
   });
 }
 

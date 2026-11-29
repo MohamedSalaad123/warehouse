@@ -1,18 +1,21 @@
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileText, Search } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { t } from '../i18n/translations';
 import { apiRequest, formatCurrency, formatNumber } from '../lib/api';
+import { exportTabularPdf, type PdfTableColumn } from '../lib/reportPdf';
 import type { AuthUser, Category, LanguageCode, Warehouse } from '../types/wms';
 import { EmptyState, PaginationBar, StatusLabel, TableSkeleton } from '../components/ui/Common';
 
 export function InventoryView({
   user,
   lang,
+  companyName,
   onOpenProduct,
   onToast,
 }: {
   user: AuthUser;
   lang: LanguageCode;
+  companyName?: string;
   onOpenProduct?: (productId: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
@@ -62,6 +65,186 @@ export function InventoryView({
     return t(lang, 'outOfStock');
   };
 
+  const handleExportPdf = () => {
+    if (rows.length === 0) {
+      onToast('info', t(lang, 'noData'));
+      return;
+    }
+
+    const whLabel =
+      warehouseId === 'ALL'
+        ? t(lang, 'allWarehouses')
+        : warehouses.find((w) => w._id === warehouseId)?.name || warehouseId;
+    const catLabel =
+      categoryId === 'ALL'
+        ? t(lang, 'all')
+        : categories.find((c) => c._id === categoryId)?.name || categoryId;
+    const statusText = stockStatus === 'ALL' ? t(lang, 'all') : statusLabel(stockStatus);
+    const filterParts = [
+      `${t(lang, 'warehouse')}: ${whLabel}`,
+      `${t(lang, 'category')}: ${catLabel}`,
+      `${t(lang, 'status')}: ${statusText}`,
+      search.trim() ? `${t(lang, 'search')}: "${search.trim()}"` : '',
+    ].filter(Boolean);
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    if (viewMode === 'warehouse') {
+      const columns: PdfTableColumn[] = [
+        { key: 'productName', header: t(lang, 'productName'), widthWeight: 2.2 },
+        { key: 'productSku', header: t(lang, 'sku'), widthWeight: 1.1 },
+        { key: 'warehouseName', header: t(lang, 'warehouse'), widthWeight: 1.4 },
+        { key: 'available', header: t(lang, 'availableQty'), align: 'right', widthWeight: 1.1 },
+        { key: 'reserved', header: t(lang, 'reservedQty'), align: 'right', widthWeight: 0.9 },
+        { key: 'minLevel', header: t(lang, 'minStockLevel'), align: 'right', widthWeight: 0.9 },
+        ...(user.permissions.viewValuation
+          ? ([
+              { key: 'avgCost', header: t(lang, 'purchasePrice'), align: 'right', widthWeight: 1.1 },
+              { key: 'totalValue', header: t(lang, 'totalValue'), align: 'right', widthWeight: 1.2 },
+            ] as PdfTableColumn[])
+          : []),
+        { key: 'status', header: t(lang, 'status'), widthWeight: 1.0 },
+      ];
+
+      let totalAvail = 0;
+      let totalReserved = 0;
+      let totalVal = 0;
+      let lowOrOut = 0;
+
+      const pdfRows = rows.map((r) => {
+        const avail = Number(r.availableQuantity || 0);
+        const res = Number(r.reservedQuantity || 0);
+        const val = Number(r.totalValue || 0);
+        totalAvail += avail;
+        totalReserved += res;
+        totalVal += val;
+        if (r.stockStatus !== 'IN_STOCK') lowOrOut += 1;
+
+        return {
+          productName: r.productName,
+          productSku: r.productSku,
+          warehouseName: r.warehouseName,
+          available: `${formatNumber(avail)} ${r.unit || ''}`.trim(),
+          reserved: formatNumber(res),
+          minLevel: formatNumber(r.minimumStockLevel),
+          avgCost: formatCurrency(r.purchasePrice),
+          totalValue: formatCurrency(val),
+          status: statusLabel(r.stockStatus),
+        };
+      });
+
+      const fileName = `khayre-inventory-warehouse-${dateStamp}.pdf`;
+      exportTabularPdf({
+        title: `${t(lang, 'navInventory')} - ${t(lang, 'warehouseView')}`,
+        subtitle:
+          lang === 'so'
+            ? 'Liiska kaydka diyaarka ah ee bakhaarada shirkadda'
+            : 'Current warehouse-level inventory stock report',
+        companyName,
+        preparedBy: user.fullName,
+        filterSummary: filterParts.join(' | '),
+        filename: fileName,
+        orientation: 'landscape',
+        summaryItems: [
+          { label: lang === 'so' ? 'Wadarta Diiwaanka' : 'Total Rows', value: formatNumber(rows.length) },
+          { label: t(lang, 'totalStockQty'), value: formatNumber(totalAvail) },
+          { label: lang === 'so' ? 'Kayd Yar / Dhamaaday' : 'Low / Out of Stock', value: formatNumber(lowOrOut) },
+          ...(user.permissions.viewValuation
+            ? [{ label: t(lang, 'totalInventoryValue'), value: formatCurrency(totalVal) }]
+            : []),
+        ],
+        columns,
+        rows: pdfRows,
+        totalsRow: {
+          productName: lang === 'so' ? 'WADARTA GUUD' : 'TOTAL',
+          productSku: '',
+          warehouseName: `${rows.length} items`,
+          available: formatNumber(totalAvail),
+          reserved: formatNumber(totalReserved),
+          minLevel: '',
+          avgCost: '',
+          totalValue: user.permissions.viewValuation ? formatCurrency(totalVal) : '',
+          status: '',
+        },
+      });
+      onToast('success', lang === 'so' ? `PDF waa la soo dejiyay (${fileName})` : `PDF exported (${fileName})`);
+      return;
+    }
+
+    // Global View PDF
+    const columns: PdfTableColumn[] = [
+      { key: 'productName', header: t(lang, 'productName'), widthWeight: 2.1 },
+      { key: 'sku', header: t(lang, 'sku'), widthWeight: 1.0 },
+      { key: 'category', header: t(lang, 'category'), widthWeight: 1.2 },
+      { key: 'warehouses', header: t(lang, 'navWarehouses'), widthWeight: 2.3 },
+      { key: 'totalQty', header: t(lang, 'totalStockQty'), align: 'right', widthWeight: 1.1 },
+      ...(user.permissions.viewValuation
+        ? ([{ key: 'totalValue', header: t(lang, 'totalValue'), align: 'right', widthWeight: 1.2 }] as PdfTableColumn[])
+        : []),
+      { key: 'status', header: t(lang, 'status'), widthWeight: 1.0 },
+    ];
+
+    let totalQty = 0;
+    let totalVal = 0;
+    let lowOrOut = 0;
+
+    const pdfRows = rows.map((r) => {
+      const qty = Number(r.totalAvailable || 0);
+      const val = Number(r.totalValue || 0);
+      totalQty += qty;
+      totalVal += val;
+      if (r.stockStatus !== 'IN_STOCK') lowOrOut += 1;
+
+      const breakdown = (r.warehouseBreakdown || [])
+        .map((wb: any) => `${wb.warehouseCode || wb.warehouseName}: ${formatNumber(wb.availableQuantity)}`)
+        .join(', ');
+
+      return {
+        productName: r.product?.name || '',
+        sku: r.product?.sku || '',
+        category: r.product?.categoryName || '',
+        warehouses: breakdown || '-',
+        totalQty: `${formatNumber(qty)} ${r.product?.unit || ''}`.trim(),
+        totalValue: formatCurrency(val),
+        status: statusLabel(r.stockStatus),
+      };
+    });
+
+    const fileName = `khayre-inventory-global-${dateStamp}.pdf`;
+    exportTabularPdf({
+      title: `${t(lang, 'navInventory')} - ${t(lang, 'globalView')}`,
+      subtitle:
+        lang === 'so'
+          ? 'Warbixinta kaydka guud ee alaabta dhammaan bakhaarada'
+          : 'Consolidated inventory report across all warehouses',
+      companyName,
+      preparedBy: user.fullName,
+      filterSummary: filterParts.join(' | '),
+      filename: fileName,
+      orientation: 'landscape',
+      summaryItems: [
+        { label: t(lang, 'totalProducts'), value: formatNumber(rows.length) },
+        { label: t(lang, 'totalStockQty'), value: formatNumber(totalQty) },
+        { label: lang === 'so' ? 'Kayd Yar / Dhamaaday' : 'Low / Out of Stock', value: formatNumber(lowOrOut) },
+        ...(user.permissions.viewValuation
+          ? [{ label: t(lang, 'totalInventoryValue'), value: formatCurrency(totalVal) }]
+          : []),
+      ],
+      columns,
+      rows: pdfRows,
+      totalsRow: {
+        productName: lang === 'so' ? 'WADARTA GUUD' : 'TOTAL',
+        sku: '',
+        category: '',
+        warehouses: '',
+        totalQty: formatNumber(totalQty),
+        totalValue: user.permissions.viewValuation ? formatCurrency(totalVal) : '',
+        status: '',
+      },
+    });
+    onToast('success', lang === 'so' ? `PDF waa la soo dejiyay (${fileName})` : `PDF exported (${fileName})`);
+  };
+
   const pageSize = 15;
   const paged = rows.slice((page - 1) * pageSize, page * pageSize);
 
@@ -77,32 +260,46 @@ export function InventoryView({
           </p>
         </div>
 
-        {/* View Mode Switch */}
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-md w-fit">
-          <button
-            type="button"
-            onClick={() => {
-              setViewMode('warehouse');
-              setPage(1);
-            }}
-            className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
-              viewMode === 'warehouse' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t(lang, 'warehouseView')}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setViewMode('global');
-              setPage(1);
-            }}
-            className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
-              viewMode === 'global' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t(lang, 'globalView')}
-          </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {user.permissions.exportReports && (
+            <button
+              type="button"
+              disabled={loading || rows.length === 0}
+              onClick={handleExportPdf}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4" />
+              {t(lang, 'exportPdf')}
+            </button>
+          )}
+
+          {/* View Mode Switch */}
+          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-md w-fit">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('warehouse');
+                setPage(1);
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                viewMode === 'warehouse' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t(lang, 'warehouseView')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('global');
+                setPage(1);
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                viewMode === 'global' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t(lang, 'globalView')}
+            </button>
+          </div>
         </div>
       </div>
 

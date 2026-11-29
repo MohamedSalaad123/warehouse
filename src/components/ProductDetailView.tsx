@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Download,
   Edit2,
+  FileText,
   Package,
   Printer,
   RefreshCw,
@@ -11,6 +12,7 @@ import {
 import React, { useEffect, useMemo, useState } from 'react';
 import { t } from '../i18n/translations';
 import { formatCurrency, formatDate, formatNumber } from '../lib/api';
+import { exportTabularPdf, type PdfTableColumn } from '../lib/reportPdf';
 import type { AuthUser, LanguageCode, Product } from '../types/wms';
 import { EmptyState, PaginationBar, StatusLabel } from './ui/Common';
 
@@ -122,6 +124,7 @@ export function ProductDetailView({
   user,
   lang,
   dateFormat,
+  companyName,
   refreshing,
   onBack,
   onRefresh,
@@ -133,6 +136,7 @@ export function ProductDetailView({
   user: AuthUser;
   lang: LanguageCode;
   dateFormat: 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY';
+  companyName?: string;
   refreshing?: boolean;
   onBack: () => void;
   onRefresh: () => void;
@@ -415,6 +419,90 @@ export function ProductDetailView({
     );
   };
 
+  const handleExportPdf = () => {
+    if (filteredTransactions.length === 0) {
+      onToast('info', t(lang, 'noData'));
+      return;
+    }
+
+    const whLabel =
+      warehouseFilter === 'ALL'
+        ? t(lang, 'allWarehouses')
+        : warehouseStock.find((w) => String(w.warehouseId) === warehouseFilter)?.warehouseName || warehouseFilter;
+    const filterParts = [
+      `${t(lang, 'warehouse')}: ${whLabel}`,
+      startDate ? `${t(lang, 'dateFrom')}: ${startDate}` : '',
+      endDate ? `${t(lang, 'dateTo')}: ${endDate}` : '',
+      search.trim() ? `${t(lang, 'search')}: "${search.trim()}"` : '',
+    ].filter(Boolean);
+
+    const columns: PdfTableColumn[] = [
+      { key: 'date', header: t(lang, 'date'), widthWeight: 1.0 },
+      { key: 'txNumber', header: t(lang, 'txNumber'), widthWeight: 1.3 },
+      { key: 'operation', header: t(lang, 'operationLabel'), widthWeight: 1.3 },
+      { key: 'warehouseName', header: t(lang, 'warehouse'), widthWeight: 1.2 },
+      { key: 'prevQty', header: t(lang, 'previousQty'), align: 'right', widthWeight: 0.7 },
+      { key: 'qtyIn', header: `${t(lang, 'stockInOnlyLabel')} (+)`, align: 'right', widthWeight: 0.8 },
+      { key: 'qtyOut', header: `${t(lang, 'stockOutOnlyLabel')} (-)`, align: 'right', widthWeight: 0.8 },
+      { key: 'newQty', header: t(lang, 'newQty'), align: 'right', widthWeight: 0.8 },
+      { key: 'partyRef', header: t(lang, 'counterpartyRef'), widthWeight: 1.4 },
+      { key: 'performedBy', header: t(lang, 'performedBy'), widthWeight: 1.1 },
+    ];
+
+    const pdfRows = filteredTransactions.map((tx) => {
+      const isConfirmed = tx.status === 'CONFIRMED';
+      const party = [tx.supplierName || tx.destinationCustomer, tx.invoiceNumber || tx.referenceNumber]
+        .filter(Boolean)
+        .join(' | ');
+      return {
+        date: `${formatDate(tx.transactionDate || tx.createdAt, dateFormat)} ${formatTimePart(tx.transactionDate || tx.createdAt)}`.trim(),
+        txNumber: tx.transactionNumber,
+        operation: `${movementLabel(tx.movementType, lang).text} (${tx.status})`,
+        warehouseName: tx.warehouseName,
+        prevQty: isConfirmed ? formatNumber(tx.previousQuantity) : '-',
+        qtyIn: isConfirmed && tx.quantityIn > 0 ? `+${formatNumber(tx.quantityIn)}` : '-',
+        qtyOut: isConfirmed && tx.quantityOut > 0 ? `-${formatNumber(tx.quantityOut)}` : '-',
+        newQty: isConfirmed ? formatNumber(tx.newQuantity) : '-',
+        partyRef: party || tx.notes || tx.reason || '-',
+        performedBy: tx.performedByName || '-',
+      };
+    });
+
+    const fileName = `khayre-${product.sku.toLowerCase()}-transactions-${new Date().toISOString().slice(0, 10)}.pdf`;
+    exportTabularPdf({
+      title: `${product.name} (${product.sku})`,
+      subtitle: `${t(lang, 'productTransactionsTitle')} | ${t(lang, 'category')}: ${product.categoryName || '-'} | ${t(lang, 'unit')}: ${product.unit}`,
+      companyName,
+      preparedBy: user.fullName,
+      filterSummary: filterParts.join(' | '),
+      filename: fileName,
+      orientation: 'landscape',
+      summaryItems: [
+        { label: t(lang, 'totalStockInSum'), value: `+${formatNumber(scopedTotals.totalIn)} ${product.unit}` },
+        { label: t(lang, 'totalStockOutSum'), value: `-${formatNumber(scopedTotals.totalOut)} ${product.unit}` },
+        { label: t(lang, 'remainingStockTotal'), value: `${formatNumber(scopedTotals.remainingQuantity)} ${product.unit}` },
+        ...(user.permissions.viewValuation
+          ? [{ label: t(lang, 'totalValue'), value: formatCurrency(scopedTotals.remainingValue) }]
+          : []),
+      ],
+      columns,
+      rows: pdfRows,
+      totalsRow: {
+        date: lang === 'so' ? 'WADARTA' : 'TOTAL',
+        txNumber: `${filteredTransactions.length} tx`,
+        operation: '',
+        warehouseName: '',
+        prevQty: '',
+        qtyIn: `+${formatNumber(filteredTotals.inSum)}`,
+        qtyOut: `-${formatNumber(filteredTotals.outSum)}`,
+        newQty: `${formatNumber(scopedTotals.remainingQuantity)} ${product.unit}`,
+        partyRef: t(lang, 'remainingStockTotal'),
+        performedBy: '',
+      },
+    });
+    onToast('success', lang === 'so' ? `PDF waa la soo dejiyay (${fileName})` : `PDF exported (${fileName})`);
+  };
+
   const remainingStatus =
     scopedTotals.remainingQuantity <= 0
       ? 'OUT_OF_STOCK'
@@ -464,6 +552,17 @@ export function ProductDetailView({
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             {t(lang, 'refresh')}
           </button>
+          {user.permissions.exportReports && (
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={filteredTransactions.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap disabled:opacity-50"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              {t(lang, 'exportPdf')}
+            </button>
+          )}
           {user.permissions.exportReports && (
             <button
               type="button"

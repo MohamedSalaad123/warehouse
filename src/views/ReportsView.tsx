@@ -1,7 +1,8 @@
-import { Download, FileSpreadsheet, Printer } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { t } from '../i18n/translations';
-import { apiRequest, downloadAuthenticatedFile, formatDate } from '../lib/api';
+import { apiRequest, downloadAuthenticatedFile, formatCurrency, formatDate, formatNumber } from '../lib/api';
+import { exportTabularPdf, type PdfTableColumn } from '../lib/reportPdf';
 import type { AuthUser, Category, EmployeeRecord, LanguageCode, Product, Warehouse } from '../types/wms';
 import { EmptyState, PaginationBar, TableSkeleton } from '../components/ui/Common';
 
@@ -44,11 +45,13 @@ export function ReportsView({
   user,
   lang,
   dateFormat,
+  companyName,
   onToast,
 }: {
   user: AuthUser;
   lang: LanguageCode;
   dateFormat: 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY';
+  companyName?: string;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
   const [section, setSection] = useState<'reports' | 'ledger' | 'audit'>('reports');
@@ -206,6 +209,172 @@ export function ReportsView({
     );
   };
 
+  const handleExportPdf = () => {
+    if (rows.length === 0) {
+      onToast('info', t(lang, 'noData'));
+      return;
+    }
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const whLabel =
+      warehouseId === 'ALL'
+        ? t(lang, 'allWarehouses')
+        : warehouses.find((w) => w._id === warehouseId)?.name || warehouseId;
+    const filterParts =
+      section === 'audit'
+        ? []
+        : [
+            `${t(lang, 'warehouse')}: ${whLabel}`,
+            startDate ? `${t(lang, 'dateFrom')}: ${startDate}` : '',
+            endDate ? `${t(lang, 'dateTo')}: ${endDate}` : '',
+          ].filter(Boolean);
+
+    if (section === 'ledger') {
+      const pdfCols: PdfTableColumn[] = [
+        { key: 'txNumber', header: t(lang, 'txNumber'), widthWeight: 1.3 },
+        { key: 'productName', header: t(lang, 'product'), widthWeight: 1.8 },
+        { key: 'warehouseName', header: t(lang, 'warehouse'), widthWeight: 1.3 },
+        { key: 'movement', header: 'Movement', widthWeight: 1.1 },
+        { key: 'prevQty', header: 'Prev', align: 'right', widthWeight: 0.7 },
+        { key: 'qtyIn', header: 'In', align: 'right', widthWeight: 0.7 },
+        { key: 'qtyOut', header: 'Out', align: 'right', widthWeight: 0.7 },
+        { key: 'newQty', header: 'New', align: 'right', widthWeight: 0.7 },
+        ...(user.permissions.viewValuation
+          ? ([{ key: 'totalAmount', header: 'Amount', align: 'right', widthWeight: 0.9 }] as PdfTableColumn[])
+          : []),
+        { key: 'userName', header: 'User', widthWeight: 1.2 },
+        { key: 'date', header: t(lang, 'date'), widthWeight: 0.9 },
+      ];
+
+      let sumIn = 0;
+      let sumOut = 0;
+      const pdfRows = rows.map((r) => {
+        sumIn += Number(r.quantityIn || 0);
+        sumOut += Number(r.quantityOut || 0);
+        return {
+          txNumber: r.transactionNumber,
+          productName: r.productName,
+          warehouseName: r.warehouseName,
+          movement: r.movementType,
+          prevQty: formatNumber(r.previousQuantity),
+          qtyIn: r.quantityIn > 0 ? `+${formatNumber(r.quantityIn)}` : '0',
+          qtyOut: r.quantityOut > 0 ? `-${formatNumber(r.quantityOut)}` : '0',
+          newQty: formatNumber(r.newQuantity),
+          totalAmount: r.totalAmount !== null && r.totalAmount !== undefined ? formatCurrency(r.totalAmount) : '-',
+          userName: r.performedByName || '-',
+          date: formatDate(r.transactionDate, dateFormat),
+        };
+      });
+
+      const fileName = `khayre-stock-ledger-${dateStamp}.pdf`;
+      exportTabularPdf({
+        title: t(lang, 'stockLedger'),
+        subtitle:
+          lang === 'so'
+            ? 'Diiwaanka rasmiga ah ee dhaqdhaqaaqa kaydka'
+            : 'Permanent stock movement transaction ledger',
+        companyName,
+        preparedBy: user.fullName,
+        filterSummary: filterParts.join(' | '),
+        filename: fileName,
+        orientation: 'landscape',
+        summaryItems: [
+          { label: lang === 'so' ? 'Wadarta Xawaaladaha' : 'Transactions', value: formatNumber(rows.length) },
+          { label: lang === 'so' ? 'Wadarta Soo Gashay' : 'Total In', value: `+${formatNumber(sumIn)}` },
+          { label: lang === 'so' ? 'Wadarta Baxday' : 'Total Out', value: `-${formatNumber(sumOut)}` },
+        ],
+        columns: pdfCols,
+        rows: pdfRows,
+        totalsRow: {
+          txNumber: lang === 'so' ? 'WADARTA' : 'TOTAL',
+          productName: '',
+          warehouseName: '',
+          movement: '',
+          prevQty: '',
+          qtyIn: `+${formatNumber(sumIn)}`,
+          qtyOut: `-${formatNumber(sumOut)}`,
+          newQty: '',
+          totalAmount: '',
+          userName: '',
+          date: '',
+        },
+      });
+      onToast('success', lang === 'so' ? `PDF waa la soo dejiyay (${fileName})` : `PDF exported (${fileName})`);
+      return;
+    }
+
+    if (section === 'audit') {
+      const pdfCols: PdfTableColumn[] = [
+        { key: 'date', header: t(lang, 'date'), widthWeight: 1.0 },
+        { key: 'userName', header: 'User', widthWeight: 1.4 },
+        { key: 'userRole', header: t(lang, 'role'), widthWeight: 1.1 },
+        { key: 'action', header: 'Action', widthWeight: 1.5 },
+        { key: 'details', header: 'Details', widthWeight: 3.0 },
+      ];
+      const pdfRows = rows.map((log) => ({
+        date: formatDate(log.createdAt, dateFormat),
+        userName: log.userName,
+        userRole: log.userRole,
+        action: log.action,
+        details: log.details,
+      }));
+      const fileName = `khayre-audit-logs-${dateStamp}.pdf`;
+      exportTabularPdf({
+        title: t(lang, 'auditLogs'),
+        companyName,
+        preparedBy: user.fullName,
+        filename: fileName,
+        orientation: 'landscape',
+        columns: pdfCols,
+        rows: pdfRows,
+      });
+      onToast('success', lang === 'so' ? `PDF waa la soo dejiyay (${fileName})` : `PDF exported (${fileName})`);
+      return;
+    }
+
+    const reportMeta = REPORT_TYPES.find((rt) => rt.id === reportType);
+    const reportTitle = reportMeta ? (lang === 'so' ? reportMeta.labelSo : reportMeta.labelEn) : reportType;
+    const numericKeyPattern = /(qty|quantity|amount|cost|price|value|count|variance|shortfall)/i;
+
+    const pdfCols: PdfTableColumn[] = columns.map((col) => ({
+      key: col,
+      header: formatHeaderLabel(col),
+      align: numericKeyPattern.test(col) ? 'right' : 'left',
+      widthWeight: col.toLowerCase().includes('name') || col.toLowerCase().includes('reason') ? 1.6 : 1,
+    }));
+
+    const pdfRows = rows.map((row) => {
+      const formatted: Record<string, unknown> = {};
+      for (const col of columns) {
+        const val = row[col];
+        if (val === null || val === undefined) {
+          formatted[col] = '-';
+        } else if (typeof val === 'number' && /(amount|cost|price|value)/i.test(col)) {
+          formatted[col] = formatCurrency(val);
+        } else if (typeof val === 'number') {
+          formatted[col] = formatNumber(val);
+        } else {
+          formatted[col] = String(val);
+        }
+      }
+      return formatted;
+    });
+
+    const fileName = `khayre-${reportType}-${dateStamp}.pdf`;
+    exportTabularPdf({
+      title: reportTitle,
+      companyName,
+      preparedBy: user.fullName,
+      filterSummary: filterParts.join(' | '),
+      filename: fileName,
+      orientation: pdfCols.length >= 6 ? 'landscape' : 'portrait',
+      summaryItems: [{ label: lang === 'so' ? 'Tirada Diiwaanka' : 'Total Records', value: formatNumber(rows.length) }],
+      columns: pdfCols,
+      rows: pdfRows,
+    });
+    onToast('success', lang === 'so' ? `PDF waa la soo dejiyay (${fileName})` : `PDF exported (${fileName})`);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 no-print">
@@ -219,6 +388,17 @@ export function ReportsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {user.permissions.exportReports && (
+            <button
+              type="button"
+              disabled={loading || rows.length === 0}
+              onClick={handleExportPdf}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4" />
+              {t(lang, 'exportPdf')}
+            </button>
+          )}
           {user.permissions.exportReports && (
             <button
               type="button"
@@ -251,7 +431,7 @@ export function ReportsView({
             className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium bg-[#1E4E79] text-white rounded-md hover:bg-[#163A5C] whitespace-nowrap"
           >
             <Printer className="w-4 h-4" />
-            {t(lang, 'print')} / PDF
+            {t(lang, 'print')}
           </button>
         </div>
       </div>

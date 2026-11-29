@@ -8,10 +8,11 @@ import {
   requireAuth,
   requirePermission,
 } from '../middleware/auth.ts';
-import { generateSequenceNumber, recordAuditLog } from '../services/auditService.ts';
 import {
   confirmStockInTransaction,
   confirmStockOutTransaction,
+  createStockInBatch,
+  createStockOutBatch,
   updateStockInTransaction,
   updateStockOutTransaction,
 } from '../services/inventoryService.ts';
@@ -98,10 +99,11 @@ stockInRouter.post('/', requirePermission('stockIn'), idempotencyGuard, async (r
       notes,
       attachmentName,
       confirmImmediately,
+      items,
     } = req.body;
 
-    if (!warehouseId || !productId || !quantity || Number(quantity) <= 0) {
-      res.status(400).json({ error: 'Warehouse, product, and positive quantity are required' });
+    if (typeof warehouseId !== 'string' || !warehouseId.trim()) {
+      res.status(400).json({ error: 'Warehouse is required' });
       return;
     }
     if (!canAccessWarehouse(user, warehouseId)) {
@@ -109,56 +111,44 @@ stockInRouter.post('/', requirePermission('stockIn'), idempotencyGuard, async (r
       return;
     }
 
-    const product = await db.findById('products', productId);
-    if (!product) {
-      res.status(404).json({ error: 'Product not found' });
+    if (Array.isArray(items)) {
+      const created = await createStockInBatch(
+        {
+          warehouseId,
+          supplierId: typeof supplierId === 'string' ? supplierId : null,
+          invoiceNumber,
+          notes,
+          attachmentName,
+          confirmImmediately: confirmImmediately === true,
+          items,
+        },
+        user,
+        req.ip
+      );
+      res.status(201).json({ data: created, count: created.length });
       return;
     }
 
-    const txNum = await generateSequenceNumber('SIN');
-    const qty = Number(quantity);
-    const price = purchasePrice !== undefined && purchasePrice !== '' ? Math.max(0, Number(purchasePrice)) : Number(product.purchasePrice || 0);
-
-    const draft = await db.insert('stockTransactions', {
-      transactionNumber: txNum,
-      warehouseId: String(warehouseId),
-      productId: String(productId),
-      movementType: 'STOCK_IN',
-      direction: 'IN',
-      status: 'DRAFT',
-      quantity: qty,
-      previousQuantity: 0,
-      quantityIn: 0,
-      quantityOut: 0,
-      newQuantity: 0,
-      unit: String(unit || product.unit),
-      unitPrice: price,
-      totalAmount: Number((qty * price).toFixed(2)),
-      supplierId: supplierId || null,
-      invoiceNumber: String(invoiceNumber || '').trim(),
-      notes: String(notes || '').trim(),
-      attachmentName: String(attachmentName || '').trim(),
-      performedByUserId: user.id,
-      confirmedByUserId: null,
-      transactionDate: new Date().toISOString(),
-    });
-
-    await recordAuditLog(db, user, {
-      action: 'CREATE_STOCK_IN_DRAFT',
-      entityType: 'StockTransaction',
-      entityId: draft._id,
-      warehouseId: String(warehouseId),
-      details: `Created Stock In draft ${txNum} (${qty} ${product.name})`,
-      ipAddress: req.ip,
-    });
-
-    if (confirmImmediately === true) {
-      const confirmed = await confirmStockInTransaction(draft._id, user, req.ip);
-      res.status(201).json({ data: confirmed });
+    if (typeof productId !== 'string' || !productId.trim() || !quantity || Number(quantity) <= 0) {
+      res.status(400).json({ error: 'Warehouse, product, and positive quantity are required' });
       return;
     }
 
-    res.status(201).json({ data: draft });
+    const [created] = await createStockInBatch(
+      {
+        warehouseId,
+        supplierId: typeof supplierId === 'string' ? supplierId : null,
+        invoiceNumber,
+        notes,
+        attachmentName,
+        confirmImmediately: confirmImmediately === true,
+        items: [{ productId, quantity: Number(quantity), purchasePrice, unit }],
+      },
+      user,
+      req.ip
+    );
+
+    res.status(201).json({ data: created });
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'Failed to create Stock In' });
   }
@@ -263,10 +253,11 @@ stockOutRouter.post('/', requirePermission('stockOut'), idempotencyGuard, async 
       reason,
       notes,
       confirmImmediately,
+      items,
     } = req.body;
 
-    if (!warehouseId || !productId || !quantity || Number(quantity) <= 0) {
-      res.status(400).json({ error: 'Warehouse, product, and positive requested quantity are required' });
+    if (typeof warehouseId !== 'string' || !warehouseId.trim()) {
+      res.status(400).json({ error: 'Warehouse is required' });
       return;
     }
     if (!canAccessWarehouse(user, warehouseId)) {
@@ -274,56 +265,44 @@ stockOutRouter.post('/', requirePermission('stockOut'), idempotencyGuard, async 
       return;
     }
 
-    const product = await db.findById('products', productId);
-    if (!product) {
-      res.status(404).json({ error: 'Product not found' });
+    if (Array.isArray(items)) {
+      const created = await createStockOutBatch(
+        {
+          warehouseId,
+          destinationCustomer,
+          referenceNumber,
+          reason,
+          notes,
+          confirmImmediately: confirmImmediately === true,
+          items,
+        },
+        user,
+        req.ip
+      );
+      res.status(201).json({ data: created, count: created.length });
       return;
     }
 
-    const inv = await db.findOne('inventories', { warehouseId, productId });
-    const available = Number(inv?.availableQuantity || 0);
-    const qty = Number(quantity);
-    if (available < qty) {
-      res.status(400).json({
-        error: `Insufficient stock. Available: ${available} ${product.unit}, Requested: ${qty} ${product.unit}.`,
-      });
+    if (typeof productId !== 'string' || !productId.trim() || !quantity || Number(quantity) <= 0) {
+      res.status(400).json({ error: 'Warehouse, product, and positive requested quantity are required' });
       return;
     }
 
-    const txNum = await generateSequenceNumber('SOUT');
-    const avgCost = Number(inv?.averageCost || product.purchasePrice || 0);
+    const [created] = await createStockOutBatch(
+      {
+        warehouseId,
+        destinationCustomer,
+        referenceNumber,
+        reason,
+        notes,
+        confirmImmediately: confirmImmediately === true,
+        items: [{ productId, quantity: Number(quantity) }],
+      },
+      user,
+      req.ip
+    );
 
-    const draft = await db.insert('stockTransactions', {
-      transactionNumber: txNum,
-      warehouseId: String(warehouseId),
-      productId: String(productId),
-      movementType: 'STOCK_OUT',
-      direction: 'OUT',
-      status: 'DRAFT',
-      quantity: qty,
-      previousQuantity: available,
-      quantityIn: 0,
-      quantityOut: 0,
-      newQuantity: available,
-      unit: product.unit,
-      unitPrice: avgCost,
-      totalAmount: Number((qty * avgCost).toFixed(2)),
-      destinationCustomer: String(destinationCustomer || '').trim(),
-      referenceNumber: String(referenceNumber || '').trim(),
-      reason: String(reason || '').trim(),
-      notes: String(notes || '').trim(),
-      performedByUserId: user.id,
-      confirmedByUserId: null,
-      transactionDate: new Date().toISOString(),
-    });
-
-    if (confirmImmediately === true) {
-      const confirmed = await confirmStockOutTransaction(draft._id, user, req.ip);
-      res.status(201).json({ data: confirmed });
-      return;
-    }
-
-    res.status(201).json({ data: draft });
+    res.status(201).json({ data: created });
   } catch (err: any) {
     res.status(400).json({ error: err.message || 'Failed to create Stock Out' });
   }
